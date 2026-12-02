@@ -9,9 +9,11 @@ describe('MemberList', () => {
   const sampleMembers: UserProfile[] = [
     {
       uid: 'user-1',
-      displayName: 'Membro Um',
-      email: 'um@example.com',
       photoURL: null,
+      bannerUrl: null,
+      shortId: 'usr001',
+      handle: 'membro_um',
+      handleChangeCount: 0,
       primaryGroupId: 'g1',
       secondaryGroupIds: [],
       primaryGroup: {
@@ -34,9 +36,11 @@ describe('MemberList', () => {
     } as unknown as UserProfile,
     {
       uid: 'user-2',
-      displayName: 'Membro Dois',
-      email: 'dois@example.com',
       photoURL: null,
+      bannerUrl: null,
+      shortId: 'usr002',
+      handle: 'membro_dois',
+      handleChangeCount: 0,
       primaryGroupId: 'g1',
       secondaryGroupIds: [],
       primaryGroup: null,
@@ -67,8 +71,8 @@ describe('MemberList', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText('Membro Um')).toBeInTheDocument();
-    expect(screen.getByText('Membro Dois')).toBeInTheDocument();
+    expect(screen.getByText('@membro_um')).toBeInTheDocument();
+    expect(screen.getByText('@membro_dois')).toBeInTheDocument();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
   });
 

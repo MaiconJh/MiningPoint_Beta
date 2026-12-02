@@ -5,6 +5,7 @@ interface ConfirmHandleModalProps {
   isOpen: boolean;
   currentHandle: string | null;
   newHandle: string;
+  remainingChanges?: number;
   onConfirm: () => void;
   onCancel: () => void;
   saving?: boolean;
@@ -14,11 +15,14 @@ export const ConfirmHandleModal: React.FC<ConfirmHandleModalProps> = ({
   isOpen,
   currentHandle,
   newHandle,
+  remainingChanges = 1,
   onConfirm,
   onCancel,
   saving = false,
 }) => {
   if (!isOpen) return null;
+
+  const afterChangeRemaining = Math.max(0, remainingChanges - 1);
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget && !saving) {
@@ -37,14 +41,32 @@ export const ConfirmHandleModal: React.FC<ConfirmHandleModalProps> = ({
             <AlertTriangleIcon className="w-5 h-5" />
           </div>
           <h3 className="text-lg font-bold text-[var(--text-primary)] m-0 leading-snug">
-            Confirmar redefinição de @nick
+            Confirmar alteração de @nick
           </h3>
         </div>
 
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed m-0">
-          Você está prestes a trocar <strong className="text-[var(--text-primary)] font-mono">@{currentHandle || 'nenhum'}</strong> por{' '}
-          <strong className="text-[var(--brand-primary)] font-mono">@{newHandle}</strong>. Esta é a sua única redefinição pessoal — depois
-          disso, só um administrador poderá alterar novamente.
+          Você está prestes a trocar{' '}
+          <strong className="text-[var(--text-primary)] font-mono">
+            @{currentHandle || 'nenhum'}
+          </strong>{' '}
+          por{' '}
+          <strong className="text-[var(--brand-primary)] font-mono">@{newHandle}</strong>.{' '}
+          {afterChangeRemaining === 0 ? (
+            <>
+              Esta é a sua <strong>última alteração pessoal</strong> — depois disso, apenas um
+              administrador poderá alterar seu @nick novamente.
+            </>
+          ) : (
+            <>
+              Após confirmar, você ainda terá{' '}
+              <strong>
+                {afterChangeRemaining}{' '}
+                {afterChangeRemaining === 1 ? 'alteração pessoal restante' : 'alterações pessoais restantes'}
+              </strong>
+              .
+            </>
+          )}
         </p>
 
         <div className="flex items-center justify-end gap-3 pt-2">
@@ -62,7 +84,7 @@ export const ConfirmHandleModal: React.FC<ConfirmHandleModalProps> = ({
             disabled={saving}
             className="px-4 py-2 rounded-lg text-xs font-bold bg-[var(--brand-primary)] text-[var(--text-on-primary)] hover:opacity-90 transition-all cursor-pointer disabled:opacity-50"
           >
-            {saving ? 'Aplicando...' : 'Confirmar redefinição'}
+            {saving ? 'Aplicando...' : 'Confirmar alteração'}
           </button>
         </div>
       </div>

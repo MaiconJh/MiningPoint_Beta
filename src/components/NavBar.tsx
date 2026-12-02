@@ -14,10 +14,12 @@ import {
   User as UserIcon,
   Settings,
   Shield,
+  AtSign,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, isVerifiedOwnerUser } from '../context/AuthContext';
 import { getAvatarColor, getInitials } from '../lib/avatar';
+import { getPublicIdentityLabel, getPublicAvatarInitial } from '../lib/handle';
 import { NAVIGATION_ITEMS, NavigationItem } from '../data/navigation';
 
 /**
@@ -35,7 +37,7 @@ import { NAVIGATION_ITEMS, NavigationItem } from '../data/navigation';
  */
 export const NavBar: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
-  const { user, profile, signOutUser } = useAuth();
+  const { user, profile, privateProfile, initStatus, signOutUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -58,11 +60,11 @@ export const NavBar: React.FC = () => {
 
   const lastScrollY = useRef(0);
 
-  const userEmail = (user?.email || profile?.email || '').toLowerCase().trim();
-  const isOwnerAdmin = userEmail === 'maiconhansen3@gmail.com';
+  const userEmail = (privateProfile?.email || user?.email || '').trim();
+  const isVerifiedOwner = isVerifiedOwnerUser(user);
   const canAccessPanel =
     !profile?.isBanned &&
-    (isOwnerAdmin ||
+    (isVerifiedOwner ||
       profile?.primaryGroupId === 'admin' ||
       profile?.isStaff === true ||
       !!profile?.effectivePermissions?.accessPanel);
@@ -277,10 +279,15 @@ export const NavBar: React.FC = () => {
     }
   };
 
-  const displayName = profile?.displayName || user?.displayName || 'Minha Conta';
+  // Private account menu reads personal data exclusively from privateUsers/{uid} (never users/{uid})
+  const accountLabel =
+    privateProfile?.displayName?.trim() ||
+    (profile?.handle ? getPublicIdentityLabel(profile.handle, profile.uid) : 'Minha Conta');
   const avatarUrl = profile?.photoURL || user?.photoURL || '';
-  const avatarColor = getAvatarColor(userEmail || displayName);
-  const initials = getInitials(displayName);
+  const avatarColor = getAvatarColor(profile?.handle || user?.uid || accountLabel);
+  const initials = privateProfile?.displayName?.trim()
+    ? getInitials(privateProfile.displayName)
+    : getPublicAvatarInitial(profile?.handle);
 
   /* ---------- Render ---------- */
 
@@ -397,7 +404,7 @@ export const NavBar: React.FC = () => {
             {avatarUrl && !avatarImgError ? (
               <img
                 src={avatarUrl}
-                alt={displayName}
+                alt={`Avatar de ${accountLabel}`}
                 className="h-full w-full object-cover"
                 onError={() => setAvatarImgError(true)}
               />
@@ -418,7 +425,7 @@ export const NavBar: React.FC = () => {
                 role="menu"
                 aria-label="Menu da conta"
                 onKeyDown={handleDropdownKeyDown}
-                className="dialog-transition absolute right-0 top-[calc(100%+10px)] w-56 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-1.5 shadow-[var(--sombra-1)]"
+                className="dialog-transition absolute right-0 top-[calc(100%+10px)] w-56 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] p-1.5 shadow-[var(--shadow-1)]"
               >
                 <div className="flex items-center gap-2 px-2 py-2">
                   <span
@@ -429,15 +436,29 @@ export const NavBar: React.FC = () => {
                   </span>
                   <div className="min-w-0">
                     <div className="truncate text-xs font-semibold text-[var(--text-primary)]">
-                      {displayName}
+                      {accountLabel}
                     </div>
-                    <div className="truncate text-[10.5px] text-[var(--text-muted)]">
-                      {userEmail}
-                    </div>
+                    {userEmail && (
+                      <div className="truncate text-[10.5px] text-[var(--text-muted)]">
+                        {userEmail}
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 <div className="my-1 h-px bg-[var(--border-default)]" />
+
+                {initStatus === 'needsHandle' && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleNavigate('/configurar-perfil')}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold cursor-pointer text-[var(--brand-primary)] hover:bg-[color-mix(in_srgb,var(--brand-primary)_14%,transparent)] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-primary)]"
+                  >
+                    <AtSign size={14} />
+                    Definir @nick
+                  </button>
+                )}
 
                 <button
                   type="button"

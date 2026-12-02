@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
+import { AlertTriangle, RefreshCw, LogOut } from 'lucide-react';
 import { ThemeProvider } from './context/ThemeContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './context/ToastContext';
 import { Layout } from './components/Layout';
 import { PageTransition } from './components/PageTransition';
@@ -20,6 +21,7 @@ import { OwnProfile } from './pages/OwnProfile';
 import { AccountPanel } from './pages/AccountPanel';
 import { Login } from './pages/Login';
 import { PublicProfile } from './pages/PublicProfile';
+import { ProfileSetup } from './pages/ProfileSetup';
 import { NotFound } from './pages/NotFound';
 
 // Admin pages
@@ -42,7 +44,142 @@ import { AdminLogs } from './pages/admin/AdminLogs';
 import { AdminConfig } from './pages/admin/AdminConfig';
 import { AdminNotFound } from './pages/admin/AdminNotFound';
 
-const AppRoutes: React.FC = () => {
+const AccountLoadingScreen: React.FC = () => (
+  <div
+    role="status"
+    aria-label="Carregando conta"
+    className="flex min-h-[50vh] items-center justify-center px-4 py-12"
+  >
+    <div className="flex flex-col items-center gap-3 text-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-[var(--border-default)] border-t-[var(--brand-primary)]" />
+      <p className="text-sm text-[var(--text-secondary)]">Carregando dados da conta...</p>
+    </div>
+  </div>
+);
+
+const AccountInitErrorScreen: React.FC = () => {
+  const { initError, retryInitialization, signOutUser } = useAuth();
+
+  return (
+    <div className="mx-auto flex min-h-[50vh] max-w-md items-center justify-center px-4 py-12">
+      <div
+        role="alert"
+        className="w-full rounded-2xl border border-[var(--feedback-error)] bg-[var(--bg-surface)] p-6 text-center shadow-[var(--shadow-1)]"
+      >
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--feedback-error)_14%,transparent)] text-[var(--feedback-error)]">
+          <AlertTriangle size={24} />
+        </div>
+        <h1 className="text-lg font-bold text-[var(--text-primary)]">
+          Inicialização não concluída
+        </h1>
+        <p className="mt-2 text-sm text-[var(--text-secondary)]">
+          {initError ||
+            'Não foi possível carregar ou inicializar sua conta no momento. Tente novamente ou saia da conta.'}
+        </p>
+        <div className="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-center">
+          <button
+            type="button"
+            onClick={() => void retryInitialization()}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--brand-primary)] px-4 py-2 text-sm font-semibold text-[var(--text-on-primary)] transition-opacity hover:opacity-90"
+          >
+            <RefreshCw size={15} />
+            Tentar novamente
+          </button>
+          <button
+            type="button"
+            onClick={() => void signOutUser()}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border-default)] px-4 py-2 text-sm font-medium text-[var(--feedback-error)] transition-colors hover:bg-[color-mix(in_srgb,var(--feedback-error)_10%,transparent)]"
+          >
+            <LogOut size={15} />
+            Sair da conta
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Guards authenticated routes (/perfil, /conta/*) according to SPEC-0007 R-04 matrix:
+ * - loading -> neutral loader
+ * - error -> explicit error UI with retry + signOut
+ * - needsHandle -> redirect to /configurar-perfil
+ * - ready -> delegate to RequireAuth + children
+ */
+const ProtectedAccountGate: React.FC<{ children: React.ReactElement }> = ({ children }) => {
+  const { user, initStatus } = useAuth();
+
+  if (initStatus === 'loading') {
+    return <AccountLoadingScreen />;
+  }
+
+  if (user && initStatus === 'error') {
+    return <AccountInitErrorScreen />;
+  }
+
+  if (user && initStatus === 'needsHandle') {
+    return <Navigate to="/configurar-perfil" replace />;
+  }
+
+  return <RequireAuth>{children}</RequireAuth>;
+};
+
+/**
+ * Guards /configurar-perfil according to SPEC-0007 R-04 / R-05:
+ * - loading -> neutral loader
+ * - !user -> redirect to /entrar
+ * - error -> explicit error UI with retry + signOut
+ * - ready (valid handle OR banned user) -> redirect to /perfil
+ * - needsHandle -> render ProfileSetup
+ */
+const ProfileSetupGate: React.FC = () => {
+  const { user, initStatus } = useAuth();
+
+  if (initStatus === 'loading') {
+    return <AccountLoadingScreen />;
+  }
+
+  if (!user) {
+    return <Navigate to="/entrar" replace />;
+  }
+
+  if (initStatus === 'error') {
+    return <AccountInitErrorScreen />;
+  }
+
+  if (initStatus === 'ready') {
+    return <Navigate to="/perfil" replace />;
+  }
+
+  return <ProfileSetup />;
+};
+
+/**
+ * Guards /entrar and /login according to SPEC-0007 R-04 without modifying Login.tsx:
+ * - loading (when signed in or checking session) -> neutral loader
+ * - signed in + error -> explicit error UI with retry + signOut
+ * - signed in + needsHandle -> redirect to /configurar-perfil
+ * - otherwise -> render Login
+ */
+const LoginRouteGate: React.FC = () => {
+  const { user, initStatus } = useAuth();
+
+  if (initStatus === 'loading') {
+    return <AccountLoadingScreen />;
+  }
+
+  if (user && initStatus === 'error') {
+    return <AccountInitErrorScreen />;
+  }
+
+  if (user && initStatus === 'needsHandle') {
+    return <Navigate to="/configurar-perfil" replace />;
+  }
+
+  return <Login />;
+};
+
+export const AppRoutes: React.FC = () => {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
 
@@ -93,15 +230,37 @@ const AppRoutes: React.FC = () => {
           <Route path="/membros" element={<PageTransition><Members /></PageTransition>} />
           <Route path="/forum/*" element={<PageTransition><Forum /></PageTransition>} />
           <Route path="/loja" element={<PageTransition><Shop /></PageTransition>} />
-          <Route path="/entrar" element={<PageTransition><Login /></PageTransition>} />
-          <Route path="/login" element={<PageTransition><Login /></PageTransition>} />
+          <Route
+            path="/entrar"
+            element={
+              <PageTransition>
+                <LoginRouteGate />
+              </PageTransition>
+            }
+          />
+          <Route
+            path="/login"
+            element={
+              <PageTransition>
+                <LoginRouteGate />
+              </PageTransition>
+            }
+          />
+          <Route
+            path="/configurar-perfil"
+            element={
+              <PageTransition>
+                <ProfileSetupGate />
+              </PageTransition>
+            }
+          />
           <Route
             path="/perfil"
             element={
               <PageTransition>
-                <RequireAuth>
+                <ProtectedAccountGate>
                   <OwnProfile />
-                </RequireAuth>
+                </ProtectedAccountGate>
               </PageTransition>
             }
           />
@@ -117,9 +276,9 @@ const AppRoutes: React.FC = () => {
             path="/conta/*"
             element={
               <PageTransition>
-                <RequireAuth>
+                <ProtectedAccountGate>
                   <AccountPanel />
-                </RequireAuth>
+                </ProtectedAccountGate>
               </PageTransition>
             }
           />

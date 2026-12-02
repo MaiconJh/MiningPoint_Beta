@@ -2,10 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../../types/profile';
 import { Title } from '../../types/title';
 import { getTitle } from '../../lib/titles';
-import { getAvatarColor, getInitials } from '../../lib/avatar';
+import { getAvatarColor } from '../../lib/avatar';
 import { Shield } from '../admin/Shield';
 import { Chip } from '../chip/Chip';
-import { profileUrl } from '../../lib/handle';
+import {
+  profileUrl,
+  getPublicIdentityLabel,
+  getPublicAvatarInitial,
+  getPublicAvatarAlt,
+  getPublicAvatarSeed,
+} from '../../lib/handle';
 import Share2Icon from 'lucide-react/dist/esm/icons/share-2';
 import CheckIcon from 'lucide-react/dist/esm/icons/check';
 import PencilIcon from 'lucide-react/dist/esm/icons/pencil';
@@ -49,7 +55,11 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({ profile, onEditAva
     }
   }, [profile.featuredTitle, profile.featuredTitleId]);
 
-  const displayName = profile.displayName || 'Explorador';
+  const publicIdentity = getPublicIdentityLabel(profile.handle, profile.uid);
+  const avatarInitial = getPublicAvatarInitial(profile.handle);
+  const avatarAlt = getPublicAvatarAlt(profile.handle);
+  const avatarSeed = getPublicAvatarSeed(profile.handle, profile.uid);
+
   const primaryGroup = profile.primaryGroup || profile.group || {
     id: 'visitante',
     name: 'Visitante',
@@ -70,19 +80,19 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({ profile, onEditAva
             {profile.photoURL && !imgError ? (
               <img
                 src={profile.photoURL}
-                alt={displayName}
+                alt={avatarAlt}
                 referrerPolicy="no-referrer"
                 onError={() => setImgError(true)}
                 className="w-full h-full object-cover img-thumb-transition"
               />
             ) : (
               <div
-                style={{ backgroundColor: getAvatarColor(displayName) }}
+                style={{ backgroundColor: getAvatarColor(avatarSeed) }}
                 /* Texto fixo de alto contraste sobre o avatar colorido gerado dinamicamente */
                 /* eslint-disable-next-line design-tokens/no-raw-color-literals */
                 className="w-full h-full flex items-center justify-center text-xl font-bold text-[#F7F7F8]"
               >
-                {getInitials(displayName)}
+                {avatarInitial}
               </div>
             )}
             {onEditAvatar && (
@@ -108,11 +118,11 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({ profile, onEditAva
           )}
         </div>
 
-        {/* Identidade: Nome como âncora primária, Grupo e Título destacados em ordem coerente */}
+        {/* Identidade pública exclusiva via @handle (ou fallback neutro padronizado) */}
         <div className="flex-1 min-w-0 pt-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] m-0 leading-tight truncate">
-              {displayName}
+              {publicIdentity}
             </h1>
             {hasBadge && (
               <div className="inline-flex items-center gap-1">
@@ -137,12 +147,6 @@ export const ProfileHeader: React.FC<ProfileHeaderProps> = ({ profile, onEditAva
           </div>
 
           <div className="flex flex-wrap items-center gap-3 mt-1.5">
-            {profile.handle && (
-              <span className="text-xs font-mono text-[var(--text-secondary)]">
-                @{profile.handle}
-              </span>
-            )}
-
             <button
               type="button"
               onClick={handleShareProfile}

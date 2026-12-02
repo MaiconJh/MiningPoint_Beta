@@ -11,8 +11,9 @@ Only this file, at the repository root, is the operational manual. A file named
 ## Before you edit
 
 1. Read `PROJECT_STANDARDS.md` in full, from disk, not from memory.
-2. Read the current content of every file you will touch, and the spec that
-   governs the change.
+2. Read the current content of every file you will touch, the spec that governs
+   the change, and—when operating in a SPEC phase—the active skill in
+   `.agents/skills/` plus its contracts in `.agents/skills/_shared/`.
 3. Open your reply with one line:
    `Pre-flight: standards lido; spec SPEC-NNNN; escopo: <arquivos>.`
    If you cannot read the standards or locate the spec, stop and report it.
@@ -56,6 +57,42 @@ Material behaviour changes need a spec in `docs/specs/entries/`. The states,
 template, frontmatter and `R-xx` conventions live in `docs/specs/_meta/README.md`
 — read it; do not reconstruct the flow from this file. A spec from `aprovado`
 onward has a frozen body; its test report is append-only.
+
+## Skills
+
+The repository's SPEC-driven workflow is organized in `.agents/skills/` (full
+map in `.agents/skills/README.md`). It is **tool-agnostic** and structured in
+three layers with strict separation of duties:
+
+- **Layer A — Governance (not skills):** `PROJECT_STANDARDS.md`, `AGENTS.md`,
+  `docs/specs/_meta/README.md`, and the mandatory human gate **SPEC Approval**.
+  No skill may transition a spec to `aprovado` or `negado`.
+- **Layer B — 5 independent skills (exclusive lifecycle triggers):**
+  - `spec-definition` *(01 · Definition)* — clarifies intent, confirms scope,
+    and writes the initial `SPEC-NNNN` in `rascunho`. Never reviews or approves
+    its own spec and never edits application code.
+  - `spec-reviewer` *(01 · Definition)* — audits a spec before execution and
+    writes findings to `docs/specs/reviews/SPEC-NNNN-review.md`. Never edits the
+    spec or approves it.
+  - `spec-fixer` *(01 · Definition)* — applies review findings to the spec (max
+    2 review–fix passes) without expanding scope or setting `aprovado`.
+  - `spec-implementation` *(02 · Execution)* — hard-gated on `status: aprovado`;
+    plans execution, edits only `files:`, runs checks/tests, and appends the
+    `T-NN` report (`RELATADO`) to `## Testes`. Never self-certifies `PASSOU`.
+  - `spec-verifier` *(03 · Verification)* — independent post-execution audit;
+    writes the compliance report to `docs/specs/audits/SPEC-NNNN-YYYY-MM-DD.md`
+    and updates `last_audit`. Never modifies code or `## Testes`.
+- **Layer C — 3 shared capabilities (`.agents/skills/_shared/`):**
+  - `project-intelligence.md` — source-of-truth precedence and factual codebase
+    investigation protocol.
+  - `evidence-contract.md` — `T-NN` schema, controlled vocabulary, and
+    `RELATADO` vs `PASSOU` separation.
+  - `spec-lifecycle-rules.md` — state machine, immutability, write-permission
+    matrix per skill, and post-audit return paths.
+
+Non-author principle: the author of a spec never formally reviews it, and the
+implementer of code never certifies it as `PASSOU`. Consume `_shared/` directly
+instead of duplicating contracts across skills.
 
 ## Done means
 

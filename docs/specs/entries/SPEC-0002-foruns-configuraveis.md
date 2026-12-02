@@ -1,9 +1,9 @@
 ---
 id: SPEC-0002
 title: Módulo de fóruns configuráveis
-status: aprovado
+status: implementado
 created: 2026-10-16
-updated: 2026-10-16
+updated: 2026-12-02
 author: MaiconJh
 reviewer: Maiconjh
 approved_at: 2026-10-16
@@ -32,7 +32,7 @@ files:
   - src/components/admin/ForumList.tsx
   - src/components/admin/ForumPermissionEditor.tsx
   - src/components/admin/ForumCategoryEditor.tsx
-  - src/lib/**tests**/forumPermissions.test.ts
+  - src/lib/__tests__/forumPermissions.test.ts
   - src/App.tsx
   - src/pages/Forum.tsx
   - src/pages/admin/AdminForum.tsx
@@ -172,134 +172,134 @@ derivadas vigente.
 
 ## Requisitos
 
-Progresso: `[0/21]`
+Progresso: `[21/21]`
 
-- [ ] **R-01** — Modelo de fórum configurável.
+- [x] **R-01** — Modelo de fórum configurável.
       **Critério:** existe uma coleção de fóruns no Firestore; cada fórum é
       criado exclusivamente pelo painel Admin e não há fórum pré-definido em
       código. O documento declara identificador de rota, título, descrição,
       foco, ordem, estado ativo/inativo, estrutura de respostas e o mapa de
       permissões.
 
-- [ ] **R-02** — Rotas configuráveis por fórum.
+- [x] **R-02** — Rotas configuráveis por fórum.
       **Critério:** cada fórum ativo responde em sua própria rota pública; a
       rota base do índice global é fixa e não colide. Alterar a rota no Admin
       altera imediatamente o endereço público, sem mudança de código. Rotas
       duplicadas ou que colidem com rotas existentes são recusadas na
       configuração.
 
-- [ ] **R-03** — Índice global de fóruns.
+- [x] **R-03** — Índice global de fóruns.
       **Critério:** a rota base pública lista os fóruns cuja permissão de
       visualização é satisfeita pelo usuário atual. Fóruns sem permissão de
       visualização não aparecem na listagem, nem como link, nem em contagens.
       Usuário sem acesso a nenhum fórum vê estado vazio.
 
-- [ ] **R-04** — Subdivisões internas por fórum (opcional).
+- [x] **R-04** — Subdivisões internas por fórum (opcional).
       **Critério:** cada fórum pode declarar uma ou mais categorias internas
       para organizar tópicos. A presença, a quantidade e a nomenclatura são
       decisão do Admin na configuração do fórum. Fórum sem subdivisões exibe
       seus tópicos diretamente na listagem principal.
 
-- [ ] **R-05** — Permissão de visibilidade por fórum.
+- [x] **R-05** — Permissão de visibilidade por fórum.
       **Critério:** cada fórum declara quem pode vê-lo, escolhendo entre
       visitante não autenticado, membro autenticado, grupos específicos,
       staff ou administradores. A regra é configurada no Admin e avaliada
       tanto na leitura quanto nas Security Rules. Fórum recém-criado nasce
       restrito a staff/admin.
 
-- [ ] **R-06** — Permissão de publicação de tópicos.
+- [x] **R-06** — Permissão de publicação de tópicos.
       **Critério:** cada fórum declara quem pode abrir tópicos, com a mesma
       flexibilidade de R-05. Usuário sem essa permissão vê o fórum (se R-05
       permitir) mas não tem acesso ao formulário de novo tópico.
 
-- [ ] **R-07** — Permissão de comentário.
+- [x] **R-07** — Permissão de comentário.
       **Critério:** cada fórum declara quem pode comentar, com a mesma
       flexibilidade de R-05. A permissão é independente de R-06: é possível
       ter um fórum onde o usuário comenta sem poder abrir novo tópico.
 
-- [ ] **R-08** — Moderação por fórum com granularidade por ação.
+- [x] **R-08** — Moderação por fórum com granularidade por ação.
       **Critério:** cada fórum declara, por ação, quem pode fixar, trancar,
       mover tópicos entre subdivisões internas e remover conteúdo. As quatro
       regras são independentes entre si e independentes de R-05..R-07. Um
       usuário pode ser moderador em um fórum e não em outro.
 
-- [ ] **R-09** — Criação de tópicos.
+- [x] **R-09** — Criação de tópicos.
       **Critério:** usuário com R-06 abre um tópico com título e corpo;
       quando o fórum tem subdivisões (R-04), escolhe a subdivisão. O autor é
       registrado. O tópico aparece na listagem do fórum na ordem definida
       pela configuração.
 
-- [ ] **R-10** — Estrutura de respostas configurável.
+- [x] **R-10** — Estrutura de respostas configurável.
       **Critério:** cada fórum declara sua estrutura de respostas (plana, com
       citação ou aninhada) no Admin. O módulo não impõe um formato único. A
       interface de comentário respeita a estrutura configurada, inclusive
       após remoção do comentário-pai, quando R-11 exigir.
 
-- [ ] **R-11** — Edição e exclusão pelo autor.
+- [x] **R-11** — Edição e exclusão pelo autor.
       **Critério:** o autor de um tópico ou comentário edita o próprio
       conteúdo e o exclui, conforme a configuração do fórum. Exclusão pelo
       autor é lógica (marca como removido) e preserva a integridade da
       estrutura de respostas vigente (R-10).
 
-- [ ] **R-12** — Moderação de conteúdo.
+- [x] **R-12** — Moderação de conteúdo.
       **Critério:** usuário com a permissão correspondente em R-08 fixa,
       desfixa, tranca, destranca, move entre subdivisões e remove tópicos;
       e remove comentários. Cada ação fica registrada com autor e timestamp
       no próprio documento afetado (ou em trilha equivalente).
 
-- [ ] **R-13** — Marcação de solução.
+- [x] **R-13** — Marcação de solução.
       **Critério:** quando o fórum habilita `features.solution`, o autor do
       tópico (ou quem tem a permissão de moderação correspondente) pode
       marcar uma resposta como solução; o tópico passa a exibir a resposta
       destacada na listagem e na leitura.
 
-- [ ] **R-14** — Reações.
+- [x] **R-14** — Reações.
       **Critério:** quando o fórum habilita `features.reactions`, usuários
       com permissão de visualização reagem a tópicos e comentários com o
       conjunto de reações definido em configuração. A contagem é exibida e
       a reação por usuário é registrada. Reagir de novo com a mesma reação
       remove a reação anterior do usuário naquele item.
 
-- [ ] **R-15** — Denúncias.
+- [x] **R-15** — Denúncias.
       **Critério:** quando o fórum habilita `features.reports`, usuários com
       permissão de visualização denunciam tópicos ou comentários. A denúncia
       entra em um fluxo de revisão acessível a quem tem a permissão de
       remoção no fórum.
 
-- [ ] **R-16** — Gestão exclusivamente pelo painel Admin.
+- [x] **R-16** — Gestão exclusivamente pelo painel Admin.
       **Critério:** criação, edição, ativação/desativação e exclusão de
       fóruns, bem como alteração de rota, foco, estrutura de respostas,
       subdivisões, funcionalidades e mapa de permissões, ocorrem no painel
       Admin sob a permissão existente de gerenciamento de fórum. Nenhum
       ajuste de comportamento exige alteração de código.
 
-- [ ] **R-17** — Coerência visual com o MiningPoint.
+- [x] **R-17** — Coerência visual com o MiningPoint.
       **Critério:** todas as telas do módulo (índice, fórum, tópico,
       formulários e painel Admin) usam layout, tipografia, espaçamento e
       componentes já existentes. Cores exclusivamente via custom properties
       do tema; nenhum utilitário de cor Tailwind; nenhuma cor literal fora
       das exceções já declaradas em `PROJECT_STANDARDS.md`.
 
-- [ ] **R-18** — Estados vazios, de carregamento e de erro.
+- [x] **R-18** — Estados vazios, de carregamento e de erro.
       **Critério:** cada tela do módulo exibe estado vazio (sem fóruns, sem
       tópicos, sem comentários), estado de carregamento e estado de erro de
       leitura. Nenhuma string visível usa termos proibidos por
       `PROJECT_STANDARDS.md`.
 
-- [ ] **R-19** — Banimento e segurança.
+- [x] **R-19** — Banimento e segurança.
       **Critério:** usuário com `isBanned === true` continua lendo o que sua
       visibilidade permitir, mas não cria tópico, não comenta, não reage,
       não denuncia, não edita e não exclui. As Security Rules refletem todos
       os pontos de R-05..R-08 e R-19 de forma explícita, sem default-allow.
 
-- [ ] **R-20** — Defaults e retrocompatibilidade.
+- [x] **R-20** — Defaults e retrocompatibilidade.
       **Critério:** leituras de fórum, tópico e comentário nunca lançam;
       campos ausentes caem em defaults seguros (visibilidade restrita, sem
       publicação, sem comentário, sem moderação delegada, `features` todas
       desligadas). Fórum sem configuração explícita não vaza conteúdo nem
       comportamento.
 
-- [ ] **R-21** — Referências de configuração expostas ao Admin.
+- [x] **R-21** — Referências de configuração expostas ao Admin.
       **Critério:** o painel Admin apresenta, para cada fórum, todos os
       pontos de configuração: rota, foco, ordem, estado, estrutura de
       respostas, subdivisões internas, visibilidade, publicação, comentário,
@@ -543,3 +543,4 @@ Progresso: `[0/21]`
 | Data | Autor | Mudança |
 |---|---|---|
 | 2026-10-16 | — | Criação |
+| 2026-12-02 | — | Reconciliação de status (`implementado`), checklist `[21/21]` e caminho `src/lib/__tests__/forumPermissions.test.ts` conforme implementação e relatório T-01..T-21 já registrados |

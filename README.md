@@ -180,8 +180,6 @@ MiningPoint_Beta/
     └── types/                    # Tipos compartilhados do domínio
 ```
 
-> **Divergência atual no código:** `src/main.tsx` também existe na pasta `src/` sem ser referenciado por `index.html`, coexistindo como arquivo órfão ao lado de `src/index.tsx`.
-
 ## Arquitetura
 
 O fluxo de dados é unidirecional e em camadas, sempre no mesmo sentido:
@@ -190,11 +188,9 @@ O fluxo de dados é unidirecional e em camadas, sempre no mesmo sentido:
 pages/  →  components/  →  hooks/  →  lib/  →  Firebase
 ```
 
-> **Divergência atual no código:** `src/pages/admin/AdminUserDetail.tsx` (`handleResetRedefinedFlag`) ainda chama `updateDoc(doc(db, 'users', uid), ...)` diretamente em vez de delegar a um helper em `src/lib/users.ts`.
-
 - **`pages/`** — apenas composição de tela e roteamento. Cada página é uma rota declarada em [App.tsx](src/App.tsx).
 - **`components/`** — blocos de interface reutilizáveis, agrupados pelo domínio a que servem, nunca pela tela que os usa.
-- **`hooks/`** — estado de leitura e edição (`useProfile`, `useProfileDraft`, `useAdminUserDraft`, `useGroups`, `useBadges`, `useTitles`, `useRarities`, `useCatalogCategories`, `useOrigins`, `useCollections`, `useCustomIcons`, `useIconSearch`, `useGlobalForumIcon`, `useMembers`, `useForums`, `useForumThreads`).
+- **`hooks/`** — estado de leitura e edição (`useProfile`, `useProfileDraft`, `useAdminUserDraft`, `useGroups`, `useBadges`, `useTitles`, `useRarities`, `useCatalogCategories`, `useOrigins`, `useCollections`, `useCustomIcons`, `useIconSearch`, `useMembers`, `useForums`, `useForumThreads`).
 - **`lib/`** — o coração do domínio. Concentra as operações de cada entidade no Firestore/Storage (`users.ts`, `groups.ts`, `badges.ts`, `titles.ts`, `icons.ts`, `profile.ts`, `storage.ts`, `collectibles.ts`, `collectibleLinks.ts`, `rarities.ts`, `catalogCategories.ts`, `origins.ts`, `collections.ts`, `forums.ts`, `forumThreads.ts`, `forumReactions.ts`, `forumReports.ts`), além de regras puras (`permissions.ts`, `forumPermissions.ts`, `handle.ts`, `shortId.ts`, `chipStyle.ts`, `svgSanitizer.ts`, `featuredBadges.ts`, `collectibleFilters.ts`, `effects/*`).
 - **`context/`** — estado global de sessão e apresentação: `AuthContext` (usuário, perfil, login e logout), `ThemeContext` (tema claro/escuro), `ToastContext` (notificações) e `ProfileDraftContext`.
 - **`types/`** — contratos de dados compartilhados entre camadas.
@@ -202,7 +198,7 @@ pages/  →  components/  →  hooks/  →  lib/  →  Firebase
 Três decisões estruturais merecem destaque:
 
 1. **Perfil derivado, não duplicado.** `isStaff` e `effectivePermissions` nunca são editados à mão: são recalculados a partir dos grupos do usuário por `unionUserPermissions` e `deriveIsStaff` ([permissions.ts](src/lib/permissions.ts)).
-   > **Divergência atual no código:** há um bypass hardcoded para o e-mail do proprietário em `firestore.rules` (`has`, `isStaffUser`), `src/context/AuthContext.tsx`, `src/lib/profile.ts`, `src/components/NavBar.tsx` e `src/components/admin/RequireAdmin.tsx`, concedendo privilégios administrativos independentemente da derivação de grupos.
+   > **Salvaguarda de bootstrap:** o e-mail verificado do proprietário é reconhecido apenas na salvaguarda de bootstrap em `firestore.rules` (`isVerifiedOwnerEmail`) e na inicialização de conta em `src/context/AuthContext.tsx` para evitar lockout; interface e leitores de perfil consomem apenas grupos e permissões derivadas.
 2. **Leituras resilientes.** Nenhuma leitura lança exceção por campo ausente: `normalizeUserProfile` preenche os padrões documentados em [PROJECT_STANDARDS.md](PROJECT_STANDARDS.md).
 3. **Componentização de identidade visual.** Grupos e títulos compartilham o mesmo componente `<Chip>` e o mesmo resolvedor de estilo ([chipStyle.ts](src/lib/chipStyle.ts)); não existem classes CSS por variante.
 
@@ -323,10 +319,10 @@ Coleções usam substantivos em inglês, minúsculos e no plural (ou `camelCase`
 
 As regras de [firestore.rules](firestore.rules) partem de uma negação global (`allow read, write: if false`) e liberam apenas o necessário:
 
-- **Leitura** — catálogos (`groups`, `badges`, `titles`, `icons`, `userCollectibles`, `rarities`, `catalogCategories`, `origins`, `collections`) e dados públicos do fórum (`forums`, `threads`, `comments`, `forumReactions`) são legíveis publicamente; `forumReports` exige `manageForum`; `users` é legível pelo próprio dono, por quem tem `manageUsers` e para perfis com `visibility: 'public'`.
+- **Leitura** — catálogos (`groups`, `badges`, `titles`, `icons`, `userCollectibles`, `rarities`, `catalogCategories`, `origins`, `collections`) e dados públicos do fórum (`forums`, `threads`, `comments`, `forumReactions`) são legíveis publicamente; `forumReports` exige `manageForum` ou `isStaff`; `users` é legível pelo próprio dono, por quem tem `manageUsers`, pela staff e para perfis com `visibility: 'public'`.
   > **Divergência atual no código:** `firestore.rules` (`match /users/{userId}`) ainda permite leitura pública do documento completo de `users/{uid}` (incluindo `email`) para perfis com `visibility: 'public'`. A separação entre dados públicos e privados já está aprovada em `SPEC-0007`, pendente de implementação.
-- **Escrita** — sempre condicionada à permissão correspondente, e todo usuário banido é bloqueado por `!isBannedUser(uid)`.
-- **Autoedição** — o dono do perfil só altera campos de perfil, verificado por `onlyTouchesProfileFields()` *(ver nota de divergência em `PROJECT_STANDARDS.md` sobre denylist vs. allowlist)*.
+- **Escrita** — sempre condicionada à permissão correspondente, e todo usuário banido é bloqueado por `!isBannedUser(uid)`. No fórum, moderação aceita `manageForum` ou `isStaff`, e usuários autenticados não banidos podem atualizar estritamente `reactionCounts` (em tópicos e comentários) e incrementar `commentCount`/`updatedAt` ao comentar em tópicos abertos.
+- **Autoedição** — o dono do perfil só altera os 10 campos de perfil permitidos (allowlist estrita com validação de tipos e limites em `onlyTouchesProfileFields()`), e a criação inicial de conta impede auto-atribuição de grupos privilegiados ou permissões.
 
 Nenhuma coleção pode ficar com permissão padrão: leitura e escrita são sempre explícitas.
 

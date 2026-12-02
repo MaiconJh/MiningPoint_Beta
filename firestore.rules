@@ -2,8 +2,18 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function isVerifiedOwnerEmail() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'maiconhansen3@gmail.com';
     }
 
     function me() {
@@ -20,11 +30,21 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/users/$(uid)).data.isBanned == true;
     }
 
+    function isValidHandleString(h) {
+      return h is string && h.matches('^[a-z][a-z0-9_]{2,19}$');
+    }
+
+    function hasValidHandle(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && ('handle' in get(/databases/$(database)/documents/users/$(uid)).data)
+        && isValidHandleString(get(/databases/$(database)/documents/users/$(uid)).data.handle);
+    }
+
     function has(perm) {
       return isSignedIn()
         && !isBannedUser(request.auth.uid)
         && (
-          request.auth.token.email == 'maiconhansen3@gmail.com'
+          isVerifiedOwnerEmail()
           || (
             exists(/databases/$(database)/documents/users/$(request.auth.uid))
             && ('effectivePermissions' in me())
@@ -38,7 +58,7 @@ service cloud.firestore {
       return isSignedIn()
         && !isBannedUser(request.auth.uid)
         && (
-          request.auth.token.email == 'maiconhansen3@gmail.com'
+          isVerifiedOwnerEmail()
           || (
             exists(/databases/$(database)/documents/users/$(request.auth.uid))
             && ('isStaff' in me())
@@ -47,30 +67,251 @@ service cloud.firestore {
         );
     }
 
+    function canModerateForum() {
+      return has('manageForum') || isStaffUser();
+    }
+
+    function hasNoElevatedPermissions(perms) {
+      return perms is map
+        && perms.get('accessPanel', false) == false
+        && perms.get('manageUsers', false) == false
+        && perms.get('manageGroups', false) == false
+        && perms.get('manageBadges', false) == false
+        && perms.get('manageForum', false) == false
+        && perms.get('manageContent', false) == false
+        && perms.get('manageCatalogs', false) == false;
+    }
+
+    // Rollout Stage 3 (final hardening — post R-10 migration audit):
+    // Unconditionally forbids `email` and `displayName` on every create/update of users/{uid}.
+    function hasNoPersonalFieldsInUsers() {
+      return !('email' in request.resource.data)
+        && !('displayName' in request.resource.data);
+    }
+
+    function isValidPrivateUserCreate(userId) {
+      let d = request.resource.data;
+      return d.uid == userId
+        && d.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && d.displayName is string && d.displayName.size() <= 120
+        && d.email is string && d.email.size() <= 254;
+    }
+
+    function isValidUserCreate(userId) {
+      let d = request.resource.data;
+      return d.uid == userId
+        && !('email' in d)
+        && !('displayName' in d)
+        && !('hasRedefinedHandle' in d)
+        && d.keys().hasOnly([
+          'uid', 'photoURL', 'bannerUrl',
+          'shortId', 'handle', 'handleChangeCount', 'primaryGroupId',
+          'secondaryGroupIds', 'isStaff', 'effectivePermissions',
+          'bio', 'featuredTitleId', 'visibility', 'featuredBadges',
+          'featuredBadgesMode', 'attributes', 'isBanned', 'bannedAt',
+          'bannedBy', 'createdAt'
+        ])
+        && (d.get('handle', null) == null || isValidHandleString(d.handle))
+        && d.get('handleChangeCount', 0) is int
+        && d.get('handleChangeCount', 0) == 0
+        && (
+          isVerifiedOwnerEmail()
+          || (
+            d.primaryGroupId == 'visitante'
+            && d.secondaryGroupIds is list
+            && d.secondaryGroupIds.size() == 0
+            && d.isStaff == false
+            && hasNoElevatedPermissions(d.effectivePermissions)
+            && d.get('isBanned', false) == false
+          )
+        );
+    }
+
+    function isValidOwnerHandleTransition(changed) {
+      let d = request.resource.data;
+      let prev = resource.data;
+      let oldHandle = prev.get('handle', null);
+      let newHandle = d.get('handle', null);
+      let oldCount = prev.get('handleChangeCount', 0);
+      let newCount = ('handleChangeCount' in d) ? d.handleChangeCount : oldCount;
+
+      return (
+        // Case 1: handle did not change -> handleChangeCount must remain untouched
+        (!changed.hasAny(['handle']) && !changed.hasAny(['handleChangeCount']))
+        ||
+        // Case 2: initial handle definition (oldHandle was null/empty) -> count stays unchanged (0 for new users)
+        (
+          changed.hasAny(['handle'])
+          && (oldHandle == null || oldHandle == '')
+          && isValidHandleString(newHandle)
+          && newCount is int
+          && newCount == oldCount
+          && newCount >= 0
+          && newCount <= 2
+        )
+        ||
+        // Case 3: personal handle change (oldHandle existed -> newHandle != oldHandle) -> +1 up to max 2
+        (
+          changed.hasAny(['handle'])
+          && oldHandle is string
+          && oldHandle.size() > 0
+          && isValidHandleString(newHandle)
+          && newHandle != oldHandle
+          && oldCount is int
+          && oldCount >= 0
+          && oldCount < 2
+          && ('handleChangeCount' in d)
+          && d.handleChangeCount is int
+          && d.handleChangeCount == oldCount + 1
+          && d.handleChangeCount <= 2
+        )
+      );
+    }
+
     function onlyTouchesProfileFields() {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
-      return !changed.hasAny([
-        'primaryGroupId', 'secondaryGroupIds', 'isStaff',
-        'effectivePermissions', 'isBanned', 'bannedAt', 'bannedBy',
-        'attributes'
-      ]);
+      let d = request.resource.data;
+      return changed.hasOnly([
+        'photoURL', 'bannerUrl', 'handle', 'handleChangeCount',
+        'bio', 'featuredTitleId', 'visibility', 'featuredBadges', 'featuredBadgesMode'
+      ])
+      && hasNoPersonalFieldsInUsers()
+      && !('hasRedefinedHandle' in d)
+      && (!changed.hasAny(['photoURL']) || (d.photoURL == null || (d.photoURL is string && d.photoURL.size() <= 2048)))
+      && (!changed.hasAny(['bannerUrl']) || (d.bannerUrl == null || (d.bannerUrl is string && d.bannerUrl.size() <= 2048)))
+      && isValidOwnerHandleTransition(changed)
+      && (!changed.hasAny(['bio']) || (d.bio is string && d.bio.size() <= 500))
+      && (!changed.hasAny(['featuredTitleId']) || (d.featuredTitleId == null || (d.featuredTitleId is string && d.featuredTitleId.size() <= 128)))
+      && (!changed.hasAny(['visibility']) || (d.visibility in ['public', 'private']))
+      && (!changed.hasAny(['featuredBadges']) || (d.featuredBadges is list && d.featuredBadges.size() <= 4))
+      && (!changed.hasAny(['featuredBadgesMode']) || (d.featuredBadgesMode in ['manual', 'auto']));
+    }
+
+    function isValidThreadCreate() {
+      let d = request.resource.data;
+      return d.authorId == request.auth.uid
+        && d.forumId is string && d.forumId.size() > 0 && d.forumId.size() <= 128
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 150
+        && d.body is string && d.body.size() <= 10000
+        && d.get('isPinned', false) == false
+        && d.get('isLocked', false) == false
+        && d.get('isRemoved', false) == false
+        && d.get('commentCount', 0) == 0;
+    }
+
+    function isValidThreadAuthorUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let d = request.resource.data;
+      return resource.data.authorId == request.auth.uid
+        && changed.hasOnly([
+          'title', 'body', 'categoryId', 'editReason', 'solutionCommentId',
+          'isRemoved', 'removedAt', 'removedBy', 'updatedAt'
+        ])
+        && (!changed.hasAny(['title']) || (d.title is string && d.title.size() > 0 && d.title.size() <= 150))
+        && (!changed.hasAny(['body']) || (d.body is string && d.body.size() <= 10000))
+        && (!changed.hasAny(['editReason']) || (d.editReason == null || (d.editReason is string && d.editReason.size() <= 500)))
+        && (!changed.hasAny(['isRemoved', 'removedBy']) || (d.isRemoved == true && d.removedBy == request.auth.uid));
+    }
+
+    function isThreadCommentBump() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let d = request.resource.data;
+      return changed.hasOnly(['commentCount', 'updatedAt'])
+        && d.commentCount is number
+        && d.commentCount == resource.data.get('commentCount', 0) + 1
+        && resource.data.get('isLocked', false) == false
+        && resource.data.get('isRemoved', false) == false;
+    }
+
+    function isReactionCountUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return changed.hasOnly(['reactionCounts'])
+        && request.resource.data.reactionCounts is map;
+    }
+
+    function isValidCommentCreate(threadId) {
+      let d = request.resource.data;
+      return d.authorId == request.auth.uid
+        && d.threadId == threadId
+        && d.body is string && d.body.size() > 0 && d.body.size() <= 5000
+        && d.get('isRemoved', false) == false;
+    }
+
+    function isValidCommentAuthorUpdate() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let d = request.resource.data;
+      return resource.data.authorId == request.auth.uid
+        && changed.hasOnly(['body', 'updatedAt', 'isRemoved', 'removedAt', 'removedBy'])
+        && (!changed.hasAny(['body']) || (d.body is string && d.body.size() > 0 && d.body.size() <= 5000))
+        && (!changed.hasAny(['isRemoved', 'removedBy']) || (d.isRemoved == true && d.removedBy == request.auth.uid));
     }
 
     match /users/{userId} {
       allow read: if isOwner(userId)
                   || has('manageUsers')
+                  || isStaffUser()
                   || !('visibility' in resource.data)
                   || resource.data.visibility == 'public';
 
-      allow create: if isOwner(userId) && !isBannedUser(userId);
+      allow create: if isOwner(userId)
+                    && !isBannedUser(userId)
+                    && hasNoPersonalFieldsInUsers()
+                    && isValidUserCreate(userId);
 
       allow update: if (
         isOwner(userId)
         && !isBannedUser(userId)
+        && hasNoPersonalFieldsInUsers()
         && onlyTouchesProfileFields()
-      ) || has('manageUsers');
+      )
+      || (
+        has('manageUsers')
+        && hasNoPersonalFieldsInUsers()
+        && !('hasRedefinedHandle' in request.resource.data)
+      )
+      || (
+        has('manageBadges')
+        && hasNoPersonalFieldsInUsers()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'featuredBadges', 'featuredTitleId'
+        ])
+      );
 
       allow delete: if has('manageUsers');
+    }
+
+    match /privateUsers/{userId} {
+      allow read: if isOwner(userId) || has('manageUsers');
+
+      allow create: if (
+        isOwner(userId)
+        && !isBannedUser(userId)
+        && isValidPrivateUserCreate(userId)
+      ) || has('manageUsers');
+
+      allow update: if has('manageUsers');
+      allow delete: if has('manageUsers');
+    }
+
+    match /userHandles/{handle} {
+      allow get: if isSignedIn();
+      allow list: if has('manageUsers');
+
+      allow create: if (
+        isSignedIn()
+        && !isBannedUser(request.auth.uid)
+        && isValidHandleString(handle)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt', 'updatedAt'])
+      ) || has('manageUsers');
+
+      allow update: if has('manageUsers');
+
+      allow delete: if (
+        isSignedIn()
+        && !isBannedUser(request.auth.uid)
+        && resource.data.uid == request.auth.uid
+      ) || has('manageUsers');
     }
 
     match /groups/{groupId} {
@@ -83,11 +324,6 @@ service cloud.firestore {
       allow write: if has('manageBadges');
     }
 
-    match /userBadges/{docId} {
-      allow read: if true;
-      allow write: if has('manageBadges');
-    }
-
     match /icons/{iconId} {
       allow read: if true;
       allow create: if has('manageBadges') || has('manageForum');
@@ -96,11 +332,6 @@ service cloud.firestore {
     }
 
     match /titles/{titleId} {
-      allow read: if true;
-      allow write: if has('manageBadges');
-    }
-
-    match /userTitles/{docId} {
       allow read: if true;
       allow write: if has('manageBadges');
     }
@@ -137,15 +368,36 @@ service cloud.firestore {
 
     match /threads/{threadId} {
       allow read: if true;
-      allow create: if isSignedIn() && !isBannedUser(request.auth.uid) && request.resource.data.authorId == request.auth.uid;
-      allow update: if isSignedIn() && !isBannedUser(request.auth.uid) && (resource.data.authorId == request.auth.uid || has('manageForum'));
-      allow delete: if has('manageForum');
+      allow create: if isSignedIn()
+                    && !isBannedUser(request.auth.uid)
+                    && hasValidHandle(request.auth.uid)
+                    && isValidThreadCreate();
+      allow update: if isSignedIn()
+                    && !isBannedUser(request.auth.uid)
+                    && hasValidHandle(request.auth.uid)
+                    && (
+                      canModerateForum()
+                      || isValidThreadAuthorUpdate()
+                      || isThreadCommentBump()
+                      || isReactionCountUpdate()
+                    );
+      allow delete: if canModerateForum();
 
       match /comments/{commentId} {
         allow read: if true;
-        allow create: if isSignedIn() && !isBannedUser(request.auth.uid) && request.resource.data.authorId == request.auth.uid;
-        allow update: if isSignedIn() && !isBannedUser(request.auth.uid) && (resource.data.authorId == request.auth.uid || has('manageForum'));
-        allow delete: if has('manageForum');
+        allow create: if isSignedIn()
+                      && !isBannedUser(request.auth.uid)
+                      && hasValidHandle(request.auth.uid)
+                      && isValidCommentCreate(threadId);
+        allow update: if isSignedIn()
+                      && !isBannedUser(request.auth.uid)
+                      && hasValidHandle(request.auth.uid)
+                      && (
+                        canModerateForum()
+                        || isValidCommentAuthorUpdate()
+                        || isReactionCountUpdate()
+                      );
+        allow delete: if canModerateForum();
       }
 
       match /revisions/{revisionId} {
@@ -153,14 +405,14 @@ service cloud.firestore {
                     && (
                       (exists(/databases/$(database)/documents/threads/$(threadId))
                         && get(/databases/$(database)/documents/threads/$(threadId)).data.authorId == request.auth.uid)
-                      || isStaffUser()
-                      || has('manageForum')
+                      || canModerateForum()
                     );
-        allow create: if isSignedIn() && !isBannedUser(request.auth.uid)
+        allow create: if isSignedIn()
+                    && !isBannedUser(request.auth.uid)
+                    && hasValidHandle(request.auth.uid)
                     && (
                       request.resource.data.editedBy == request.auth.uid
-                      || isStaffUser()
-                      || has('manageForum')
+                      || canModerateForum()
                     );
         allow update, delete: if false;
       }
@@ -168,17 +420,31 @@ service cloud.firestore {
 
     match /forumReactions/{docId} {
       allow read: if true;
-      allow write: if isSignedIn() && !isBannedUser(request.auth.uid) && docId.matches('^' + request.auth.uid + '_.*');
+      allow create, update: if isSignedIn()
+                            && !isBannedUser(request.auth.uid)
+                            && hasValidHandle(request.auth.uid)
+                            && docId.matches('^' + request.auth.uid + '_.*')
+                            && request.resource.data.userId == request.auth.uid
+                            && request.resource.data.kind in ['thread', 'comment']
+                            && request.resource.data.reaction in ['like', 'heart', 'fire', 'pickaxe', 'idea'];
+      allow delete: if isSignedIn()
+                    && !isBannedUser(request.auth.uid)
+                    && hasValidHandle(request.auth.uid)
+                    && docId.matches('^' + request.auth.uid + '_.*');
     }
 
     match /forumReports/{reportId} {
-      allow read: if has('manageForum');
-      allow create: if isSignedIn() && !isBannedUser(request.auth.uid) && request.resource.data.reporterId == request.auth.uid;
-      allow update, delete: if has('manageForum');
-    }
-
-    match /{document=**} {
-      allow read, write: if false;
+      allow read: if canModerateForum();
+      allow create: if isSignedIn()
+                    && !isBannedUser(request.auth.uid)
+                    && hasValidHandle(request.auth.uid)
+                    && request.resource.data.reporterId == request.auth.uid
+                    && request.resource.data.status == 'open'
+                    && request.resource.data.reason is string
+                    && request.resource.data.reason.size() > 0
+                    && request.resource.data.reason.size() <= 500;
+      allow update: if canModerateForum() && hasValidHandle(request.auth.uid);
+      allow delete: if canModerateForum();
     }
   }
 }

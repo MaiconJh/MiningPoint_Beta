@@ -4,7 +4,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useProfileDraftContext } from '../../context/ProfileDraftContext';
 import { useToast } from '../../context/ToastContext';
 import { validateImageFile } from '../../lib/storage';
-import { getAvatarColor, getInitials } from '../../lib/avatar';
+import { getAvatarColor } from '../../lib/avatar';
+import { getPublicAvatarInitial, getPublicAvatarSeed } from '../../lib/handle';
 import { TitleSelector } from './TitleSelector';
 import { HandleSettings } from './HandleSettings';
 import { resolveIcon } from '../../data/icons/iconRegistry';
@@ -164,7 +165,8 @@ export const ProfileEditPanel: React.FC<ProfileEditPanelProps> = ({
     }
   };
 
-  const displayName = profile?.displayName || 'Explorador';
+  const avatarSeed = getPublicAvatarSeed(draft.handle || profile?.handle, profile?.uid);
+  const avatarInitial = getPublicAvatarInitial(draft.handle || profile?.handle);
   const hasBanner = Boolean(draft.bannerUrl || draft.pendingBannerFile);
   const hasAvatar = Boolean(draft.photoURL || draft.pendingAvatarFile);
 
@@ -319,11 +321,11 @@ export const ProfileEditPanel: React.FC<ProfileEditPanelProps> = ({
                     />
                   ) : (
                     <div
-                      style={{ backgroundColor: getAvatarColor(displayName) }}
+                      style={{ backgroundColor: getAvatarColor(avatarSeed) }}
                       /* eslint-disable-next-line design-tokens/no-raw-color-literals */
                       className="w-full h-full flex items-center justify-center text-xs font-bold text-[#F7F7F8]"
                     >
-                      {getInitials(displayName)}
+                      {avatarInitial}
                     </div>
                   )}
                 </div>

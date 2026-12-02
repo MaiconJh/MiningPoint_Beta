@@ -217,7 +217,7 @@ export const chipToInlineStyle = (resolved: ResolvedChipStyle): React.CSSPropert
   // Box shadows (combining shadow and glow)
   const shadows: string[] = [];
   if (resolved.shadow) {
-    shadows.push('var(--sombra-1, 0 1px 3px rgba(0,0,0,0.3))');
+    shadows.push('var(--shadow-1, 0 1px 3px rgba(0,0,0,0.3))');
   }
   if (resolved.glow.enabled) {
     const blurRadius = Math.max(2, Math.round((resolved.glow.intensity / 100) * 16));

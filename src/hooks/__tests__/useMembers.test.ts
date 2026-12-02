@@ -58,9 +58,11 @@ describe('useMembers hook', () => {
   const mockUsers: UserProfile[] = [
     {
       uid: 'user-1',
-      displayName: 'Alice Silva',
-      email: 'alice@example.com',
       photoURL: null,
+      bannerUrl: null,
+      shortId: 'ali001',
+      handle: 'alice_silva',
+      handleChangeCount: 0,
       primaryGroupId: 'membro',
       secondaryGroupIds: ['staff'],
       primaryGroup: mockGroups[1],
@@ -75,9 +77,11 @@ describe('useMembers hook', () => {
     } as unknown as UserProfile,
     {
       uid: 'user-2',
-      displayName: 'Bruno Costa',
-      email: 'bruno@example.com',
       photoURL: 'https://example.com/bruno.jpg',
+      bannerUrl: null,
+      shortId: 'bru002',
+      handle: 'bruno_costa',
+      handleChangeCount: 0,
       primaryGroupId: 'staff',
       secondaryGroupIds: [],
       primaryGroup: mockGroups[0],
@@ -92,9 +96,11 @@ describe('useMembers hook', () => {
     } as unknown as UserProfile,
     {
       uid: 'user-3',
-      displayName: 'Carlos Sem Grupo',
-      email: 'carlos@example.com',
       photoURL: null,
+      bannerUrl: null,
+      shortId: 'car003',
+      handle: 'carlos_miner',
+      handleChangeCount: 0,
       primaryGroupId: '',
       secondaryGroupIds: [],
       primaryGroup: null,
@@ -157,7 +163,7 @@ describe('useMembers hook', () => {
     expect(result.current.members[2].uid).toBe('user-3');
   });
 
-  it('permite ordenar por nome (A–Z)', async () => {
+  it('permite ordenar por @handle (A–Z)', async () => {
     const { result } = renderHook(() => useMembers());
 
     await waitFor(() => {
@@ -168,13 +174,13 @@ describe('useMembers hook', () => {
       result.current.setSortMode('name');
     });
 
-    // Alice, Bruno, Carlos
-    expect(result.current.members[0].displayName).toBe('Alice Silva');
-    expect(result.current.members[1].displayName).toBe('Bruno Costa');
-    expect(result.current.members[2].displayName).toBe('Carlos Sem Grupo');
+    // alice_silva, bruno_costa, carlos_miner
+    expect(result.current.members[0].handle).toBe('alice_silva');
+    expect(result.current.members[1].handle).toBe('bruno_costa');
+    expect(result.current.members[2].handle).toBe('carlos_miner');
   });
 
-  it('filtra por busca em displayName de forma case-insensitive', async () => {
+  it('filtra por busca em @handle de forma case-insensitive (com ou sem @)', async () => {
     const { result } = renderHook(() => useMembers());
 
     await waitFor(() => {
@@ -182,18 +188,18 @@ describe('useMembers hook', () => {
     });
 
     act(() => {
-      result.current.setSearchQuery('ali');
+      result.current.setSearchQuery('@ali');
     });
 
     expect(result.current.members.length).toBe(1);
-    expect(result.current.members[0].displayName).toBe('Alice Silva');
+    expect(result.current.members[0].handle).toBe('alice_silva');
 
     act(() => {
       result.current.setSearchQuery('COSTA');
     });
 
     expect(result.current.members.length).toBe(1);
-    expect(result.current.members[0].displayName).toBe('Bruno Costa');
+    expect(result.current.members[0].handle).toBe('bruno_costa');
   });
 
   it('filtra por grupo primário e secundário', async () => {
@@ -230,9 +236,11 @@ describe('useMembers hook', () => {
 
     const user4: UserProfile = {
       uid: 'user-4',
-      displayName: 'Daniela Lima',
-      email: 'daniela@example.com',
       photoURL: null,
+      bannerUrl: null,
+      shortId: 'dan004',
+      handle: 'daniela_lima',
+      handleChangeCount: 0,
       primaryGroupId: 'visitante',
       secondaryGroupIds: [],
       primaryGroup: mockGroups[2],

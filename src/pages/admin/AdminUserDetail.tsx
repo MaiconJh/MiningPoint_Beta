@@ -1,8 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { doc, updateDoc } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
-import { UserProfile, UserAttributes, UserBadge, FeaturedBadgeItem } from '../../types/profile';
+import {
+  UserProfile,
+  PrivateUserProfile,
+  UserAttributes,
+  UserBadge,
+  FeaturedBadgeItem,
+  MAX_PERSONAL_HANDLE_CHANGES,
+} from '../../types/profile';
 import { Timestamp } from 'firebase/firestore';
 import { Group } from '../../types/group';
 import { listGroups } from '../../lib/groups';
@@ -15,10 +20,18 @@ import {
   unbanUser,
   deleteUser,
   adminSetHandle,
+  adminSetHandleChangeCount,
+  resetHandleChangeCount,
 } from '../../lib/users';
+import { getPrivateUserProfile } from '../../lib/privateProfile';
 import { listUserBadges } from '../../lib/profile';
 import { listUserTitles, listTitlesByIds } from '../../lib/titles';
 import { getAvatarColor, getInitials } from '../../lib/avatar';
+import {
+  getPublicAvatarAlt,
+  getPublicAvatarInitial,
+  getPublicAvatarSeed,
+} from '../../lib/handle';
 import { UserAttributesEditor } from '../../components/admin/UserAttributesEditor';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
@@ -69,6 +82,7 @@ export const AdminUserDetail: React.FC = () => {
   const { customIcons } = useCustomIcons();
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [privateProfile, setPrivateProfile] = useState<PrivateUserProfile | null>(null);
   const [userBadges, setUserBadges] = useState<UserBadge[]>([]);
   const [ownedTitles, setOwnedTitles] = useState<Title[]>([]);
   const [bannerAdminName, setBannerAdminName] = useState<string | null>(null);
@@ -78,7 +92,8 @@ export const AdminUserDetail: React.FC = () => {
 
   const { draft, setField, isDirty, isSaving, reset, save } = useAdminUserDraft(
     uid || '',
-    profile
+    profile,
+    privateProfile
   );
 
   // Deletion modal/inline confirm
@@ -89,6 +104,7 @@ export const AdminUserDetail: React.FC = () => {
   // Admin Handle management
   const [adminHandleInput, setAdminHandleInput] = useState('');
   const [isUpdatingHandle, setIsUpdatingHandle] = useState(false);
+  const [isUpdatingHandleCount, setIsUpdatingHandleCount] = useState(false);
   const [handleSuccessMsg, setHandleSuccessMsg] = useState<string | null>(null);
   const [handleErrorMsg, setHandleErrorMsg] = useState<string | null>(null);
 
@@ -97,23 +113,33 @@ export const AdminUserDetail: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const [allGroups, userProfile, userBadgesList] = await Promise.all([
-        listGroups(),
-        getUser(uid),
-        listUserBadges(uid),
-      ]);
+      const [allGroups, userProfile, userPrivateProfile, userBadgesList] =
+        await Promise.all([
+          listGroups(),
+          getUser(uid),
+          getPrivateUserProfile(uid),
+          listUserBadges(uid),
+        ]);
       setGroups(allGroups);
       setProfile(userProfile);
+      setPrivateProfile(userPrivateProfile);
       setUserBadges(userBadgesList);
 
       if (userProfile?.bannedBy) {
-        getUser(userProfile.bannedBy)
-          .then((adminUser) => {
-            setBannerAdminName(adminUser?.displayName || userProfile.bannedBy || 'Admin');
+        const bannedById = userProfile.bannedBy;
+        Promise.all([getPrivateUserProfile(bannedById), getUser(bannedById)])
+          .then(([adminPriv, adminPub]) => {
+            const label =
+              adminPriv?.displayName?.trim() ||
+              (adminPub?.handle ? `@${adminPub.handle}` : null) ||
+              bannedById;
+            setBannerAdminName(label);
           })
           .catch(() => {
-            setBannerAdminName(userProfile.bannedBy || 'Admin');
+            setBannerAdminName(bannedById);
           });
+      } else {
+        setBannerAdminName(null);
       }
     } catch (err) {
       console.error('Failed to load user details:', err);
@@ -143,7 +169,8 @@ export const AdminUserDetail: React.FC = () => {
           const loadedTitles = await listTitlesByIds(titleIds);
           if (isMounted) {
             loadedTitles.sort(
-              (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name)
+              (a, b) =>
+                (a.order ?? 0) - (b.order ?? 0) || a.name.localeCompare(b.name)
             );
             setOwnedTitles(loadedTitles);
           }
@@ -177,23 +204,51 @@ export const AdminUserDetail: React.FC = () => {
       await loadData();
     } catch (err) {
       console.error('Failed to set handle as admin:', err);
-      const msg = err instanceof Error ? err.message : 'Erro ao atualizar @nick.';
+      const msg =
+        err instanceof Error ? err.message : 'Erro ao atualizar @nick.';
       setHandleErrorMsg(msg);
     } finally {
       setIsUpdatingHandle(false);
     }
   };
 
-  const handleResetRedefinedFlag = async () => {
-    if (!uid || !db) return;
+  const handleChangeHandleCount = async (nextCount: number) => {
+    if (!uid || isUpdatingHandleCount) return;
+    setIsUpdatingHandleCount(true);
+    setHandleErrorMsg(null);
+    setHandleSuccessMsg(null);
     try {
-      await updateDoc(doc(db, 'users', uid), {
-        hasRedefinedHandle: false,
-      });
+      await adminSetHandleChangeCount(uid, nextCount);
+      setHandleSuccessMsg(
+        `Contador de alterações ajustado para ${nextCount} de ${MAX_PERSONAL_HANDLE_CHANGES}.`
+      );
       await loadData();
     } catch (err) {
-      console.error('Failed to reset hasRedefinedHandle:', err);
-      setError('Erro ao resetar a flag de redefinição de @nick.');
+      console.error('Failed to adjust handleChangeCount:', err);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Erro ao ajustar o contador de alterações de @nick.';
+      setHandleErrorMsg(msg);
+    } finally {
+      setIsUpdatingHandleCount(false);
+    }
+  };
+
+  const handleResetHandleCount = async () => {
+    if (!uid || isUpdatingHandleCount) return;
+    setIsUpdatingHandleCount(true);
+    setHandleErrorMsg(null);
+    setHandleSuccessMsg(null);
+    try {
+      await resetHandleChangeCount(uid);
+      setHandleSuccessMsg('Contador de alterações de @nick resetado para 0.');
+      await loadData();
+    } catch (err) {
+      console.error('Failed to reset handleChangeCount:', err);
+      setHandleErrorMsg('Erro ao resetar o contador de alterações de @nick.');
+    } finally {
+      setIsUpdatingHandleCount(false);
     }
   };
 
@@ -271,23 +326,6 @@ export const AdminUserDetail: React.FC = () => {
     }
   };
 
-  const handleDeleteAccount = async () => {
-    if (!uid || !profile || isDeleting) return;
-    if (deleteInputName.trim() !== profile.displayName.trim()) {
-      return;
-    }
-
-    setIsDeleting(true);
-    try {
-      await deleteUser(uid);
-      navigate('/admin/usuarios');
-    } catch (err) {
-      console.error('Failed to delete user:', err);
-      setError('Erro ao excluir conta do usuário.');
-      setIsDeleting(false);
-    }
-  };
-
   if (loading) {
     return (
       <div className="p-8 text-center text-sm text-[var(--text-muted)]">
@@ -310,10 +348,38 @@ export const AdminUserDetail: React.FC = () => {
     );
   }
 
+  const privateDisplayName = privateProfile?.displayName?.trim() || '';
+  const privateEmail = privateProfile?.email?.trim() || '';
+  const deleteConfirmToken =
+    privateDisplayName ||
+    (profile.handle ? `@${profile.handle}` : profile.uid);
+
+  const handleDeleteAccount = async () => {
+    if (!uid || !profile || isDeleting) return;
+    if (deleteInputName.trim() !== deleteConfirmToken) {
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      await deleteUser(uid);
+      navigate('/admin/usuarios');
+    } catch (err) {
+      console.error('Failed to delete user:', err);
+      setError('Erro ao excluir conta do usuário.');
+      setIsDeleting(false);
+    }
+  };
+
   const isOwnAccount = currentAdmin?.uid === profile.uid;
-  const avatarColor = getAvatarColor(profile.displayName || profile.uid);
-  const initials = getInitials(profile.displayName || profile.email || '?');
-  const primaryColor = profile.primaryGroup?.color || '#8BD0EF';
+  const avatarSeed =
+    privateDisplayName || getPublicAvatarSeed(profile.handle, profile.uid);
+  const avatarColor = getAvatarColor(avatarSeed);
+  const initials = privateDisplayName
+    ? getInitials(privateDisplayName)
+    : getPublicAvatarInitial(profile.handle);
+  const avatarAlt = privateDisplayName || getPublicAvatarAlt(profile.handle);
+  const primaryColor = profile.primaryGroup?.color || 'var(--brand-primary)';
   const primaryName = profile.primaryGroup?.name || 'Visitante';
   const bannedDateFormatted = formatDate(profile.bannedAt);
 
@@ -366,7 +432,7 @@ export const AdminUserDetail: React.FC = () => {
           {profile.photoURL ? (
             <img
               src={profile.photoURL}
-              alt={profile.displayName}
+              alt={avatarAlt}
               className="w-16 h-16 rounded-full object-cover shrink-0"
             />
           ) : (
@@ -380,11 +446,17 @@ export const AdminUserDetail: React.FC = () => {
 
           <div className="min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] m-0 truncate">
-              {profile.displayName || 'Sem nome'}
+              {privateDisplayName || 'Dados privados não encontrados'}
             </h1>
-            <p className="text-sm text-[var(--text-secondary)] m-0 mt-0.5 truncate">
-              {profile.email}
-            </p>
+            <div className="flex items-center gap-2 flex-wrap mt-0.5">
+              <span className="font-mono text-sm text-[var(--brand-primary)]">
+                {profile.handle ? `@${profile.handle}` : 'Sem @nick'}
+              </span>
+              <span className="text-xs text-[var(--text-muted)]">·</span>
+              <span className="text-sm text-[var(--text-secondary)] truncate">
+                {privateEmail || 'Dados privados não encontrados'}
+              </span>
+            </div>
 
             <div className="flex items-center gap-2 mt-2 flex-wrap">
               <Chip
@@ -407,9 +479,11 @@ export const AdminUserDetail: React.FC = () => {
       <section className="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] space-y-6">
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">Perfil</h2>
+            <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">
+              Perfil
+            </h2>
             <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-              Edite as informações públicas de exibição do usuário.
+              Edite o nome privado administrativo e as informações públicas de exibição do usuário.
             </p>
           </div>
           {isDirty && (
@@ -421,13 +495,13 @@ export const AdminUserDetail: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {/* displayName */}
+          {/* displayName (privateUsers/{uid}) */}
           <div>
             <label
               htmlFor="admin-edit-displayname"
               className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             >
-              Nome de exibição
+              Nome pessoal (privado)
             </label>
             <input
               id="admin-edit-displayname"
@@ -495,11 +569,12 @@ export const AdminUserDetail: React.FC = () => {
             className="w-full sm:w-80 px-3.5 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-default)] text-[var(--text-primary)] text-sm focus:outline-none focus:border-[var(--brand-primary)]"
           >
             <option value="">Nenhum título</option>
-            {draft.featuredTitleId && !ownedTitles.some((t) => t.id === draft.featuredTitleId) && (
-              <option value={draft.featuredTitleId}>
-                {profile.featuredTitle?.name || 'Título atual'}
-              </option>
-            )}
+            {draft.featuredTitleId &&
+              !ownedTitles.some((t) => t.id === draft.featuredTitleId) && (
+                <option value={draft.featuredTitleId}>
+                  {profile.featuredTitle?.name || 'Título atual'}
+                </option>
+              )}
             {ownedTitles.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.name}
@@ -542,49 +617,52 @@ export const AdminUserDetail: React.FC = () => {
               )}
 
               <div className="flex flex-wrap items-center gap-3">
-              {ownedBadges.map((badge) => {
-                const IconComponent = resolveIcon(badge.icon, customIcons);
-                const isSelected = draft.featuredBadges.includes(badge.id);
-                const isDisabled = !isSelected && draft.featuredBadges.length >= 4;
+                {ownedBadges.map((badge) => {
+                  const IconComponent = resolveIcon(badge.icon, customIcons);
+                  const isSelected = draft.featuredBadges.includes(badge.id);
+                  const isDisabled =
+                    !isSelected && draft.featuredBadges.length >= 4;
 
-                return (
-                  <button
-                    key={badge.id}
-                    type="button"
-                    onClick={() => handleToggleBadge(badge.id)}
-                    disabled={isDisabled}
-                    aria-label={badge.name}
-                    title={badge.name}
-                    className={`relative w-12 h-12 rounded-full flex items-center justify-center transition-all ${
-                      isSelected
-                        ? 'border-2 border-[var(--brand-primary)] bg-[color-mix(in_srgb,var(--brand-primary)_12%,transparent)] text-[var(--brand-primary)] shadow-xs'
-                        : isDisabled
-                        ? 'border border-[var(--border-default)] bg-[var(--bg-default)] text-[var(--text-muted)] opacity-50 cursor-not-allowed'
-                        : 'border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--text-primary)] cursor-pointer'
-                    }`}
-                  >
-                    {IconComponent && <IconComponent className="w-5 h-5 shrink-0" />}
+                  return (
+                    <button
+                      key={badge.id}
+                      type="button"
+                      onClick={() => handleToggleBadge(badge.id)}
+                      disabled={isDisabled}
+                      aria-label={badge.name}
+                      title={badge.name}
+                      className={`relative w-12 h-12 rounded-full flex items-center justify-center transition-all ${
+                        isSelected
+                          ? 'border-2 border-[var(--brand-primary)] bg-[color-mix(in_srgb,var(--brand-primary)_12%,transparent)] text-[var(--brand-primary)] shadow-xs'
+                          : isDisabled
+                          ? 'border border-[var(--border-default)] bg-[var(--bg-default)] text-[var(--text-muted)] opacity-50 cursor-not-allowed'
+                          : 'border border-[var(--border-default)] bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] hover:border-[var(--brand-primary)] hover:text-[var(--text-primary)] cursor-pointer'
+                      }`}
+                    >
+                      {IconComponent && (
+                        <IconComponent className="w-5 h-5 shrink-0" />
+                      )}
 
-                    {isSelected && (
-                      <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[var(--brand-primary)] text-[var(--text-on-primary)] flex items-center justify-center shadow-xs">
-                        <svg
-                          viewBox="0 0 24 24"
-                          width="10"
-                          height="10"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="3"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                      {isSelected && (
+                        <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[var(--brand-primary)] text-[var(--text-on-primary)] flex items-center justify-center shadow-xs">
+                          <svg
+                            viewBox="0 0 24 24"
+                            width="10"
+                            height="10"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -650,9 +728,11 @@ export const AdminUserDetail: React.FC = () => {
       {/* Section: Identificação Pública (@nick) */}
       <section className="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] space-y-6">
         <div>
-          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">Identificação Pública (@nick)</h2>
+          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">
+            Identificação Pública (@nick)
+          </h2>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-            Gerenciamento de identificador único e ID curto do usuário.
+            Gerenciamento de identificador único, limite de alterações pessoais e ID curto do usuário.
           </p>
         </div>
 
@@ -666,23 +746,41 @@ export const AdminUserDetail: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-4 rounded-lg bg-[var(--bg-default)] border border-[var(--border-default)]">
-            <span className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wider block mb-1">
-              Redefinição usada?
+          <div className="p-4 rounded-lg bg-[var(--bg-default)] border border-[var(--border-default)] space-y-2">
+            <span className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wider block">
+              Alterações pessoais usadas
             </span>
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-[var(--text-primary)]">
-                {profile.hasRedefinedHandle ? 'Sim' : 'Não'}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="font-mono text-sm font-semibold text-[var(--text-primary)]">
+                {profile.handleChangeCount} / {MAX_PERSONAL_HANDLE_CHANGES}
               </span>
-              {profile.hasRedefinedHandle && (
-                <button
-                  type="button"
-                  onClick={handleResetRedefinedFlag}
-                  className="px-2.5 py-1 rounded text-xs font-medium bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] text-[var(--text-primary)] hover:border-[var(--brand-primary)] transition-colors cursor-pointer"
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Ajustar contador de alterações de @nick"
+                  value={profile.handleChangeCount}
+                  disabled={isUpdatingHandleCount}
+                  onChange={(e) =>
+                    handleChangeHandleCount(Number(e.target.value))
+                  }
+                  className="px-2 py-1 rounded text-xs font-mono bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
                 >
-                  Resetar
-                </button>
-              )}
+                  {[0, 1, 2].map((val) => (
+                    <option key={val} value={val}>
+                      {val} / {MAX_PERSONAL_HANDLE_CHANGES}
+                    </option>
+                  ))}
+                </select>
+                {profile.handleChangeCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleResetHandleCount}
+                    disabled={isUpdatingHandleCount}
+                    className="px-2.5 py-1 rounded text-xs font-medium bg-[var(--bg-surface-elevated)] border border-[var(--border-default)] text-[var(--text-primary)] hover:border-[var(--brand-primary)] transition-colors cursor-pointer disabled:opacity-40"
+                  >
+                    Resetar
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -690,7 +788,7 @@ export const AdminUserDetail: React.FC = () => {
         {/* Form para alterar/remover @nick como Admin */}
         <div className="p-4 rounded-lg bg-[var(--bg-default)] border border-[var(--border-default)] space-y-3">
           <label className="block text-xs font-medium text-[var(--text-secondary)]">
-            Alterar / Definir @nick (Deixe em branco para remover)
+            Alterar / Definir @nick (Deixe em branco para remover; não consome o limite pessoal)
           </label>
           <div className="flex flex-col sm:flex-row gap-3">
             <input
@@ -711,21 +809,30 @@ export const AdminUserDetail: React.FC = () => {
           </div>
 
           {handleErrorMsg && (
-            <p className="text-xs text-[var(--feedback-error)] m-0">{handleErrorMsg}</p>
+            <p className="text-xs text-[var(--feedback-error)] m-0">
+              {handleErrorMsg}
+            </p>
           )}
           {handleSuccessMsg && (
-            <p className="text-xs text-[var(--feedback-success)] m-0">{handleSuccessMsg}</p>
+            <p className="text-xs text-[var(--feedback-success)] m-0">
+              {handleSuccessMsg}
+            </p>
           )}
         </div>
       </section>
 
       {/* Section: Grupos */}
       <section className="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] space-y-6">
-        <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">Grupos</h2>
+        <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">
+          Grupos
+        </h2>
 
         {/* Primary group */}
         <div>
-          <label htmlFor="user-primary-group-select" className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">
+          <label
+            htmlFor="user-primary-group-select"
+            className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+          >
             Grupo Primário
           </label>
           <select
@@ -788,7 +895,9 @@ export const AdminUserDetail: React.FC = () => {
       {/* Section: Qualidades */}
       <section className="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] space-y-4">
         <div>
-          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">Qualidades</h2>
+          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">
+            Qualidades
+          </h2>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
             Ajuste os atributos de habilidades do usuário.
           </p>
@@ -803,7 +912,9 @@ export const AdminUserDetail: React.FC = () => {
       {/* Section: Auditoria (Somente Leitura) */}
       <section className="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] space-y-6">
         <div>
-          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">Auditoria</h2>
+          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">
+            Auditoria
+          </h2>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
             Dados de rastreamento, permissões vigentes e registros do sistema.
           </p>
@@ -854,8 +965,14 @@ export const AdminUserDetail: React.FC = () => {
               Registro de Suspensão
             </p>
             <p className="text-xs text-[var(--text-secondary)] m-0">
-              Suspenso em: <strong className="text-[var(--text-primary)]">{bannedDateFormatted || 'Data desconhecida'}</strong> por{' '}
-              <strong className="text-[var(--text-primary)]">{bannerAdminName || profile.bannedBy || 'Administrador'}</strong>
+              Suspenso em:{' '}
+              <strong className="text-[var(--text-primary)]">
+                {bannedDateFormatted || 'Data desconhecida'}
+              </strong>{' '}
+              por{' '}
+              <strong className="text-[var(--text-primary)]">
+                {bannerAdminName || profile.bannedBy || 'Administrador'}
+              </strong>
             </p>
           </div>
         )}
@@ -866,32 +983,34 @@ export const AdminUserDetail: React.FC = () => {
             Permissões Efetivas
           </span>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-            {Object.entries(profile.effectivePermissions || {}).map(([key, active]) => {
-              const label = PERMISSION_LABELS[key] || key;
-              return (
-                <div
-                  key={key}
-                  className={`p-3 rounded-lg border flex items-center justify-between gap-2 ${
-                    active
-                      ? 'border-[var(--brand-primary)] bg-[color-mix(in_srgb,var(--brand-primary)_6%,transparent)]'
-                      : 'border-[var(--border-default)] bg-[var(--bg-default)] opacity-60'
-                  }`}
-                >
-                  <span className="text-xs font-medium text-[var(--text-primary)] truncate">
-                    {label}
-                  </span>
-                  <span
-                    className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
+            {Object.entries(profile.effectivePermissions || {}).map(
+              ([key, active]) => {
+                const label = PERMISSION_LABELS[key] || key;
+                return (
+                  <div
+                    key={key}
+                    className={`p-3 rounded-lg border flex items-center justify-between gap-2 ${
                       active
-                        ? 'bg-[var(--brand-primary)] text-[var(--text-on-primary)]'
-                        : 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]'
+                        ? 'border-[var(--brand-primary)] bg-[color-mix(in_srgb,var(--brand-primary)_6%,transparent)]'
+                        : 'border-[var(--border-default)] bg-[var(--bg-default)] opacity-60'
                     }`}
                   >
-                    {active ? 'Ativa' : 'Inativa'}
-                  </span>
-                </div>
-              );
-            })}
+                    <span className="text-xs font-medium text-[var(--text-primary)] truncate">
+                      {label}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded ${
+                        active
+                          ? 'bg-[var(--brand-primary)] text-[var(--text-on-primary)]'
+                          : 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {active ? 'Ativa' : 'Inativa'}
+                    </span>
+                  </div>
+                );
+              }
+            )}
           </div>
         </div>
       </section>
@@ -899,7 +1018,9 @@ export const AdminUserDetail: React.FC = () => {
       {/* Section: Suspensão */}
       <section className="p-6 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] space-y-4">
         <div>
-          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">Suspensão</h2>
+          <h2 className="text-lg font-bold text-[var(--text-primary)] m-0">
+            Suspensão
+          </h2>
           <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
             Usuários suspensos perdem permissão de gravação em toda a plataforma.
           </p>
@@ -908,7 +1029,8 @@ export const AdminUserDetail: React.FC = () => {
         {profile.isBanned ? (
           <div className="p-4 rounded-lg border border-[var(--feedback-error)] bg-[color-mix(in_srgb,var(--feedback-error)_8%,transparent)] space-y-3">
             <p className="text-xs text-[var(--feedback-error)] font-medium m-0">
-              Suspenso em {bannedDateFormatted || 'data desconhecida'} por {bannerAdminName || 'Administrador'}
+              Suspenso em {bannedDateFormatted || 'data desconhecida'} por{' '}
+              {bannerAdminName || 'Administrador'}
             </p>
             <button
               type="button"
@@ -939,7 +1061,7 @@ export const AdminUserDetail: React.FC = () => {
               Ações perigosas
             </h2>
             <p className="text-xs text-[var(--text-secondary)] m-0 mt-0.5">
-              Esta ação excluirá o perfil do usuário e todas as suas insígnias vinculadas.
+              Esta ação excluirá o perfil público, os dados privados, a reserva de @nick e os colecionáveis vinculados ao usuário.
             </p>
           </div>
 
@@ -954,13 +1076,17 @@ export const AdminUserDetail: React.FC = () => {
           ) : (
             <div className="p-4 rounded-lg border border-[var(--feedback-error)] bg-[color-mix(in_srgb,var(--feedback-error)_6%,transparent)] space-y-3 max-w-md">
               <p className="text-xs text-[var(--text-primary)] font-medium m-0">
-                Digite <strong className="text-[var(--feedback-error)]">{profile.displayName}</strong> para confirmar a exclusão definitiva:
+                Digite{' '}
+                <strong className="text-[var(--feedback-error)]">
+                  {deleteConfirmToken}
+                </strong>{' '}
+                para confirmar a exclusão definitiva:
               </p>
               <input
                 type="text"
                 value={deleteInputName}
                 onChange={(e) => setDeleteInputName(e.target.value)}
-                placeholder={profile.displayName}
+                placeholder={deleteConfirmToken}
                 className="w-full px-3 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-default)] text-[var(--text-primary)] text-sm focus:outline-none focus:border-[var(--feedback-error)]"
               />
               <div className="flex items-center gap-2 pt-1">
@@ -979,7 +1105,7 @@ export const AdminUserDetail: React.FC = () => {
                   type="button"
                   onClick={handleDeleteAccount}
                   disabled={
-                    deleteInputName.trim() !== profile.displayName.trim() || isDeleting
+                    deleteInputName.trim() !== deleteConfirmToken || isDeleting
                   }
                   className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[var(--feedback-error)] text-[var(--text-on-primary)] hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-40"
                 >
@@ -993,4 +1119,3 @@ export const AdminUserDetail: React.FC = () => {
     </div>
   );
 };
-

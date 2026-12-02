@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { CollectibleKind } from '../types/collectible';
+import { getPrivateUserProfilesByUids } from './privateProfile';
 
 export interface UserCollectible {
   id: string;
@@ -26,14 +27,22 @@ export interface UserCollectible {
   awardedBy: string;
 }
 
+export interface CollectibleUserSummary {
+  uid: string;
+  handle: string | null;
+  shortId: string;
+  photoURL: string | null;
+  displayName?: string | null;
+  email?: string | null;
+}
+
 export interface UserWithCollectibleItem {
   userCollectible: UserCollectible;
-  user: {
-    uid: string;
-    displayName: string;
-    email: string;
-    photoURL: string | null;
-  };
+  user: CollectibleUserSummary;
+}
+
+export interface ListUsersWithCollectibleOptions {
+  includePrivate?: boolean;
 }
 
 /**
@@ -115,13 +124,17 @@ export const countUsersWithCollectible = async (
 };
 
 /**
- * Lista todos os usuários que possuem determinado colecionável com dados cadastrais básicos.
+ * Lista todos os usuários que possuem determinado colecionável.
+ * Consulta `privateUsers/{uid}` apenas quando `options.includePrivate === true` (admins com `manageUsers`).
  */
 export const listUsersWithCollectible = async (
   kind: CollectibleKind,
-  itemId: string
+  itemId: string,
+  options: ListUsersWithCollectibleOptions = {}
 ): Promise<UserWithCollectibleItem[]> => {
   if (!db || !itemId) return [];
+  const includePrivate = options.includePrivate === true;
+
   try {
     const q = query(
       collection(db, 'userCollectibles'),
@@ -130,48 +143,67 @@ export const listUsersWithCollectible = async (
     );
     const snap = await getDocs(q);
 
-    const items: UserWithCollectibleItem[] = [];
-    for (const docSnap of snap.docs) {
+    const rawEntries = snap.docs.map((docSnap) => {
       const d = docSnap.data();
-      const userId = d.userId || '';
-      let userData = {
-        uid: userId,
-        displayName: 'Usuário',
-        email: '',
-        photoURL: null as string | null,
-      };
-
-      if (userId) {
-        try {
-          const userSnap = await getDoc(doc(db, 'users', userId));
-          if (userSnap.exists()) {
-            const u = userSnap.data();
-            userData = {
-              uid: userSnap.id,
-              displayName: u.displayName || 'Usuário',
-              email: u.email || '',
-              photoURL: u.photoURL || null,
-            };
-          }
-        } catch (err) {
-          console.error(`Erro ao carregar usuário ${userId}:`, err);
-        }
-      }
-
-      items.push({
+      return {
         userCollectible: {
           id: docSnap.id,
-          userId,
+          userId: d.userId || '',
           kind: (d.kind as CollectibleKind) || kind,
           itemId: d.itemId || itemId,
           awardedAt: d.awardedAt,
           awardedBy: d.awardedBy || '',
         },
-        user: userData,
-      });
-    }
+      };
+    });
 
-    return items;
+    const userIds = Array.from(
+      new Set(rawEntries.map((e) => e.userCollectible.userId).filter(Boolean))
+    );
+
+    const [publicSnaps, privateMap] = await Promise.all([
+      Promise.all(
+        userIds.map((uid) => getDoc(doc(db!, 'users', uid)).catch(() => null))
+      ),
+      includePrivate
+        ? getPrivateUserProfilesByUids(userIds)
+        : Promise.resolve(new Map()),
+    ]);
+
+    const publicMap = new Map<string, { handle: string | null; shortId: string; photoURL: string | null }>();
+    publicSnaps.forEach((userSnap) => {
+      if (userSnap && userSnap.exists()) {
+        const u = userSnap.data();
+        publicMap.set(userSnap.id, {
+          handle: typeof u.handle === 'string' && u.handle.trim() ? u.handle.trim().toLowerCase() : null,
+          shortId: typeof u.shortId === 'string' ? u.shortId : '',
+          photoURL: u.photoURL || null,
+        });
+      }
+    });
+
+    return rawEntries.map(({ userCollectible }) => {
+      const uid = userCollectible.userId;
+      const pub = publicMap.get(uid);
+      const priv = includePrivate ? privateMap.get(uid) : undefined;
+
+      const user: CollectibleUserSummary = {
+        uid,
+        handle: pub?.handle ?? null,
+        shortId: pub?.shortId ?? '',
+        photoURL: pub?.photoURL ?? null,
+      };
+
+      if (includePrivate) {
+        user.displayName = priv?.displayName ?? null;
+        user.email = priv?.email ?? null;
+      }
+
+      return {
+        userCollectible,
+        user,
+      };
+    });
   } catch (error) {
     console.error(`Erro ao listar usuários com ${kind} ${itemId}:`, error);
     return [];

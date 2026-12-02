@@ -39,7 +39,7 @@
   --nav-h: 56px;
 
   /* Shadows */
-  --sombra-1: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 [data-theme="light"] {
@@ -59,8 +59,8 @@
   /* Borders */
   --border-default: #DEE0E2;
   --border-subtle: #EFF0F0;
-  --border-strong: #C2C6CC;
-  --border-focus: #BED3E9;
+  --border-strong: #9DA4AF;
+  --border-focus: #177CE8;
 
   /* Brand */
   --brand-primary: #177CE8;
@@ -75,7 +75,7 @@
   --feedback-info: #2563EB;
 
   /* Shadows */
-  --sombra-1: 0 1px 3px rgba(0, 0, 0, 0.12);
+  --shadow-1: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 html {
@@ -238,7 +238,7 @@ body {
 .forum-card-transition:hover {
   transform: translateY(-2px);
   border-color: var(--border-focus);
-  box-shadow: var(--sombra-1);
+  box-shadow: var(--shadow-1);
 }
 
 .forum-icon-hover {

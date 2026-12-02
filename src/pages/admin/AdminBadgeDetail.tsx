@@ -18,8 +18,14 @@ import { RevokeImpactModal } from '../../components/admin/RevokeImpactModal';
 import { resolveIcon } from '../../data/icons/iconRegistry';
 import { useCustomIcons } from '../../hooks/useCustomIcons';
 import { UserSearch } from '../../components/admin/UserSearch';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth, isVerifiedOwnerUser } from '../../context/AuthContext';
 import { getAvatarColor, getInitials } from '../../lib/avatar';
+import {
+  getPublicIdentityLabel,
+  getPublicAvatarInitial,
+  getPublicAvatarAlt,
+  getPublicAvatarSeed,
+} from '../../lib/handle';
 
 const formatDate = (awardedAt?: unknown): string => {
   if (!awardedAt) return '—';
@@ -40,8 +46,13 @@ const formatDate = (awardedAt?: unknown): string => {
 
 export const AdminBadgeDetail: React.FC = () => {
   const { badgeId } = useParams<{ badgeId: string }>();
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, profile: authProfile } = useAuth();
   const { customIcons } = useCustomIcons();
+
+  const canManageUsers =
+    !authProfile?.isBanned &&
+    (isVerifiedOwnerUser(currentUser) ||
+      !!authProfile?.effectivePermissions?.manageUsers);
 
   const [badge, setBadge] = useState<Badge | null>(null);
   const [recipients, setRecipients] = useState<UserWithBadgeItem[]>([]);
@@ -62,7 +73,7 @@ export const AdminBadgeDetail: React.FC = () => {
     try {
       const [badgeData, usersList] = await Promise.all([
         getBadge(badgeId),
-        listUsersWithBadge(badgeId),
+        listUsersWithBadge(badgeId, { includePrivate: canManageUsers }),
       ]);
       setBadge(badgeData);
       setRecipients(usersList);
@@ -72,7 +83,7 @@ export const AdminBadgeDetail: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [badgeId]);
+  }, [badgeId, canManageUsers]);
 
   useEffect(() => {
     loadData();
@@ -106,7 +117,9 @@ export const AdminBadgeDetail: React.FC = () => {
         const matched = userTitles.filter((ut) => linkedSet.has(ut.itemId));
         cascadingIds = matched.map((ut) => ut.id);
         if (cascadingIds.length > 0) {
-          const titlesData = await listTitlesByIds(matched.map((ut) => ut.itemId));
+          const titlesData = await listTitlesByIds(
+            matched.map((ut) => ut.itemId)
+          );
           const nameMap = new Map(titlesData.map((t) => [t.id, t.name]));
           cascadingNames = matched
             .map((ut) => nameMap.get(ut.itemId))
@@ -117,10 +130,15 @@ export const AdminBadgeDetail: React.FC = () => {
       console.error('Erro ao buscar títulos vinculados:', err);
     }
 
+    const displayLabel =
+      canManageUsers && item.user.displayName?.trim()
+        ? item.user.displayName.trim()
+        : getPublicIdentityLabel(item.user.handle, item.user.uid);
+
     setRevokeTarget({
       userBadgeId: item.userBadge.id,
       userId: item.user.uid,
-      userName: item.user.displayName,
+      userName: displayLabel,
       cascadingIds,
       cascadingNames,
     });
@@ -221,47 +239,79 @@ export const AdminBadgeDetail: React.FC = () => {
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-subtle)] max-h-96 overflow-y-auto">
-              {recipients.map((item) => (
-                <div
-                  key={item.userBadge.id}
-                  className="flex items-center justify-between py-3 gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      style={{ backgroundColor: getAvatarColor(item.user.displayName) }}
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-[var(--text-on-primary)] shrink-0 overflow-hidden"
-                    >
-                      {item.user.photoURL ? (
-                        <img
-                          src={item.user.photoURL}
-                          alt={item.user.displayName}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        getInitials(item.user.displayName)
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-[var(--text-primary)] truncate m-0">
-                        {item.user.displayName}
-                      </p>
-                      <p className="text-xs text-[var(--text-muted)] m-0">
-                        Concedida em {formatDate(item.userBadge.awardedAt)}
-                      </p>
-                    </div>
-                  </div>
+              {recipients.map((item) => {
+                const publicLabel = getPublicIdentityLabel(
+                  item.user.handle,
+                  item.user.uid
+                );
+                const hasPrivateName =
+                  canManageUsers && Boolean(item.user.displayName?.trim());
+                const primaryLabel = hasPrivateName
+                  ? item.user.displayName!.trim()
+                  : publicLabel;
+                const secondaryHandle =
+                  hasPrivateName && item.user.handle
+                    ? `@${item.user.handle}`
+                    : null;
+                const avatarSeed = hasPrivateName
+                  ? primaryLabel
+                  : getPublicAvatarSeed(item.user.handle, item.user.uid);
+                const avatarInitials = hasPrivateName
+                  ? getInitials(primaryLabel)
+                  : getPublicAvatarInitial(item.user.handle);
+                const avatarAlt = hasPrivateName
+                  ? primaryLabel
+                  : getPublicAvatarAlt(item.user.handle);
 
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={() => handleRevokeClick(item)}
-                    className="px-2.5 py-1 text-xs font-semibold rounded border border-[var(--border-default)] text-[var(--feedback-error)] hover:border-[var(--feedback-error)] hover:bg-[color-mix(in_srgb,var(--feedback-error)_10%,transparent)] transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                return (
+                  <div
+                    key={item.userBadge.id}
+                    className="flex items-center justify-between py-3 gap-3"
                   >
-                    Remover
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        style={{ backgroundColor: getAvatarColor(avatarSeed) }}
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-[var(--text-on-primary)] shrink-0 overflow-hidden"
+                      >
+                        {item.user.photoURL ? (
+                          <img
+                            src={item.user.photoURL}
+                            alt={avatarAlt}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          avatarInitials
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-medium text-[var(--text-primary)] truncate m-0">
+                            {primaryLabel}
+                          </p>
+                          {secondaryHandle && (
+                            <span className="font-mono text-xs text-[var(--text-secondary)] shrink-0">
+                              {secondaryHandle}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[var(--text-muted)] m-0">
+                          Concedida em {formatDate(item.userBadge.awardedAt)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={actionLoading}
+                      onClick={() => handleRevokeClick(item)}
+                      className="px-2.5 py-1 text-xs font-semibold rounded border border-[var(--border-default)] text-[var(--feedback-error)] hover:border-[var(--feedback-error)] hover:bg-[color-mix(in_srgb,var(--feedback-error)_10%,transparent)] transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>

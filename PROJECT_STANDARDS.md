@@ -71,9 +71,9 @@ Firebase Storage:
   upload, deletion, and friendly error mapping in Portuguese.
 
 Firestore collections are lowercase plural English (or camelCase for compound
-names): users, groups, badges, userCollectibles, icons, titles, rarities,
-catalogCategories, origins, collections, forums, threads, forumReactions,
-forumReports. Field names are lowercase camelCase English.
+names): users, privateUsers, userHandles, groups, badges, userCollectibles,
+icons, titles, rarities, catalogCategories, origins, collections, forums,
+threads, forumReactions, forumReports. Field names are lowercase camelCase English.
 
 Security rules are required for every collection. Never leave a collection
 with default-allow. Read rules and write rules are explicit.
@@ -85,15 +85,13 @@ not injected is permitted.
 
 ## Firestore schema
 
-users/{uid}
+users/{uid}                      // public profile only — never stores displayName or email
   uid: string
-  displayName: string
-  email: string
   photoURL: string | null
   bannerUrl: string | null       // null by default, profile banner in Firebase Storage
   shortId: string                // unique alphanumeric short ID generated on creation
-  handle: string | null          // null by default, unique @nick handle (3-20 chars)
-  hasRedefinedHandle: boolean    // false by default, single self-service @nick redefinition
+  handle: string | null          // null until mandatory onboarding, unique @nick handle (3-20 chars)
+  handleChangeCount: number      // 0 by default (0..2), counts personal self-service @handle changes
   primaryGroupId: string         // required, drives the badge
   secondaryGroupIds: string[]    // optional, default []
   isStaff: boolean               // derived, true if ANY user group has isStaff === true
@@ -108,7 +106,7 @@ users/{uid}
   }
   bio: string
   featuredTitleId: string | null // null by default, chosen by user
-  visibility: 'public' | 'private'  // 'public' by default
+  visibility: 'public' | 'private'  // 'public' by default (composite index: visibility ASC, createdAt DESC)
   featuredBadges: string[]       // [] by default, max 4
   featuredBadgesMode: 'manual' | 'auto' // 'manual' por padrão, ordenação no carrossel
   attributes: {
@@ -123,6 +121,18 @@ users/{uid}
   bannedAt: timestamp | null     // null by default
   bannedBy: string | null        // null by default
   createdAt: timestamp
+
+privateUsers/{uid}               // isolated personal data, same UID as users/{uid}
+  uid: string
+  displayName: string            // initial Google name, editable only by manageUsers admins
+  email: string                  // authenticated account email
+  createdAt?: timestamp
+  updatedAt?: timestamp
+
+userHandles/{handle}             // atomic uniqueness reservation index (doc ID = normalized lowercase handle)
+  uid: string
+  createdAt: timestamp
+  updatedAt: timestamp
 
 groups/{groupId}
   name: string                    // "Visitante", "Membro", "VIP", "Admin"
@@ -177,11 +187,6 @@ icons/{iconId}
   viewBox: string                 // "0 0 24 24"
   createdAt: timestamp
   createdBy: string
-
-  // Divergência atual no código: a coleção `icons` também armazena o documento
-  // de configuração `icons/settings` (`kind: 'global-forum-icon'`, via
-  // `src/lib/icons.ts` e `src/hooks/useGlobalForumIcon.ts`), que possui schema
-  // distinto dos documentos de ícone SVG e precisa ser filtrado em `listCustomIcons()`.
 
 titles/{titleId}
   name: string                    // "Pioneiro", "Filho da Profundeza"
@@ -345,24 +350,24 @@ Migration:
 Derivation rules:
   isStaff = user's groups.some(g => g.isStaff === true)
   effectivePermissions = OR of every permissions.admin.* across all user groups
-  // Divergência atual no código: existe um bypass hardcoded para o e-mail do
-  // proprietário em `firestore.rules` (`has`, `isStaffUser`),
-  // `src/context/AuthContext.tsx`, `src/lib/profile.ts`, `src/components/NavBar.tsx`
-  // e `src/components/admin/RequireAdmin.tsx`, concedendo privilégios
-  // administrativos independentemente da derivação de grupos.
+  // Nota de bootstrap: existe uma salvaguarda de bootstrap para o e-mail verificado
+  // do proprietário em `firestore.rules` (`isVerifiedOwnerEmail`) e no primeiro login
+  // em `src/context/AuthContext.tsx` para prevenir lockout administrativo. Os componentes
+  // de UI (`NavBar.tsx`, `RequireAdmin.tsx`) e `src/lib/profile.ts` consomem apenas
+  // grupos e permissões derivadas.
 
 ## Ban Semantics & Security Rules
 
 - A banned user (`isBanned == true`) can read everything they could read before.
 - A banned user cannot write anywhere in Firestore (enforced by `!isBannedUser(uid)` on all write rules, including forum threads, comments, revisions, reactions, and reports).
 - A banned admin cannot access the `/admin` control panel.
-- On profile self-update, users can only modify profile fields (`displayName`, `photoURL`, `bannerUrl`, `handle`, `hasRedefinedHandle`, `bio`, `featuredTitleId`, `visibility`, `featuredBadges`, `featuredBadgesMode`); updating groups, permissions, staff flag, attributes or ban status requires `manageUsers`.
-  - **Divergência atual no código:** `firestore.rules` (`onlyTouchesProfileFields`, linhas 50–57) usa uma lista negativa (denylist) de 8 campos privilegiados em vez de uma lista positiva (allowlist) restrita aos 10 campos de perfil acima, deixando campos estruturais (`uid`, `email`, `shortId`, `createdAt`) sem bloqueio explícito em autoedição.
-- Forum administration (`forums/{forumId}`) requires `has('manageForum')`. Forum moderation and staff overrides accept `has('manageForum')` or `isStaffUser()` (`isStaff == true`).
-  - **Divergência atual no código:** em `firestore.rules`, `isStaffUser()` é aceito apenas em `threads/{threadId}/revisions`; as regras de `threads`, `comments` e `forumReports` aceitam somente `has('manageForum')`. Além disso, `src/lib/forumReactions.ts` atualiza `reactionCounts` diretamente em `threads`/`comments`, mas `firestore.rules` restringe `update` desses documentos ao autor ou a `has('manageForum')`.
+- On profile self-update, users can only modify public profile fields (`photoURL`, `bannerUrl`, `handle`, `handleChangeCount`, `bio`, `featuredTitleId`, `visibility`, `featuredBadges`, `featuredBadgesMode`); creating, introducing, or modifying `email`/`displayName` in `users/{uid}` is blocked, and `handleChangeCount` enforces initial setup (`0`), up to 2 personal changes (`+1` each), and blocks a 3rd change or owner reset. Updating groups, permissions, staff flag, attributes or ban status requires `manageUsers`.
+- `privateUsers/{uid}` is isolated from public visibility: readable exclusively by the account owner (`isOwner(userId)`) or admins with `manageUsers`; creatable by non-banned owner during provisioning or by `manageUsers`; updatable and deletable exclusively by `manageUsers`. Admins with only `manageBadges` never read `privateUsers`.
+- `userHandles/{handle}` enforces atomic handle reservation via Firestore transactions (`get` for signed-in users, `list` for `manageUsers`, `create`/`delete` for owning non-banned user or `manageUsers`, `update` for `manageUsers`).
+- Forum administration (`forums/{forumId}`) requires `has('manageForum')`. Forum moderation and staff overrides accept `has('manageForum')` or `isStaffUser()` (`isStaff == true`). Writes to public-identity forum collections (`threads`, `comments`, `forumReactions`, `forumReports`) require both `!isBannedUser(uid)` and a valid non-null `handle` in `users/{uid}`. Signed-in non-banned users with a valid handle may also update strictly `reactionCounts` on `threads`/`comments` and increment `commentCount`/`updatedAt` when commenting on open threads.
 - Thread revision history (`threads/{threadId}/revisions/{revisionId}`) is strictly append-only (`allow update, delete: if false`).
-- Deleting an account in the admin panel removes the user document from `users/{uid}` and all associated `userCollectibles` docs. (Firebase Auth account deletion requires Admin SDK/Cloud Functions, which is beyond client scope).
-- **Divergência atual no código (privacidade de `users/{uid}`):** `firestore.rules` (`match /users/{userId}`) ainda permite leitura pública do documento completo de `users/{uid}` (incluindo `email`) quando `visibility == 'public'` ou ausente. A separação entre dados públicos e privados está aprovada em `SPEC-0007`, pendente de implementação.
+- Deleting an account in the admin panel removes `users/{uid}`, `privateUsers/{uid}`, `userHandles/{handle}` (when present), and all associated `userCollectibles` docs. (Firebase Auth account deletion requires Admin SDK/Cloud Functions, which is beyond client scope).
+- Public profile listing (`onlyPublic: true`) orders `users` by `createdAt DESC` using composite index `visibility ASC, createdAt DESC` and searches only `handle` and `shortId`.
 
 ## Badges & Icons
 
@@ -409,7 +414,7 @@ collectibleLinks:
   - Unified module (`src/lib/collectibleLinks.ts`) managing badges and titles under `userCollectibles/{userId}_{kind}_{itemId}`.
   - Grants persist `userId`, `kind`, `itemId`, `awardedAt`, and `awardedBy`.
   - Revocations delete the link and automatically clear showcase references (`featuredBadges` or `featuredTitleId`).
-  - **Divergência atual no código:** as coleções legadas `userBadges` e `userTitles` ainda possuem regras ativas em `firestore.rules` (linhas 86–89 e 103–106), e `src/types/profile.ts` ainda expõe o tipo legado `UserBadge` para compatibilidade.
+  - **Nota de compatibilidade:** `src/types/profile.ts` ainda expõe o tipo legado `UserBadge` como adapter em memória para leitura de `userCollectibles` (`kind: 'badge'`); as coleções legadas `userBadges` e `userTitles` não existem mais em `firestore.rules`.
 
 ## Chip system
 
@@ -439,7 +444,7 @@ Markdown & Typography (`SPEC-0003`, `src/components/forum/MarkdownBody.tsx`, `sr
 
 Layered Thread Card (`SPEC-0005`, `src/components/forum/ThreadListItem.tsx`):
   - Each thread item is an `<article>` divided into 3 semantic zones separated by subtle borders (`var(--border-subtle)`):
-    1. `<header>` (Context): Author avatar/initial, displayName, `@nick`, absolute publication date, category badge, and active state badges (`Fixado`, `Trancado`, `Resolvido`, `Editado`).
+    1. `<header>` (Context): Author avatar/initial, `@handle` (or standardized neutral fallback `membro-<6 chars>` / `Membro`), absolute publication date, category badge, and active state badges (`Fixado`, `Trancado`, `Resolvido`, `Editado`).
     2. Body (`<div>`): Prominent thread title (`<h3>`) and optional 2-line compact Markdown excerpt (omitted when body is empty or whitespace-only).
     3. `<footer>` (Engagement): Relative activity timestamp (`Última resposta há ...` when `commentCount > 0`, otherwise `há ...`) on the left, and non-zero reaction counters + comment count on the right.
 
@@ -467,19 +472,21 @@ Modals, Toasts & Scroll Hygiene (`src/components/Layout.tsx`, `src/context/Toast
 - `/forum` — Forum index grouping active visible forums; `/forum/:forumSlug` for forum view; `/forum/:forumSlug/:threadId` for thread view.
 - `/loja` — Shop route (minimal shell page, content pending).
 - `/entrar` and `/login` — Google authentication page.
+- `/configurar-perfil` — Mandatory `@handle` onboarding route for signed-in non-banned users without a valid handle (`SPEC-0007`).
 - `/perfil` — Authenticated own profile view with 4 tabs: Feed, Sobre, Qualidades, Histórico.
 - `/perfil/:slug` — Public profile view resolving transparently by user UID, `@nick` handle, or `shortId`.
 - `/conta` — Account management panel with 240px sub-nav, redirects to `/conta/visao-geral`.
   - `/conta/visao-geral` — Overview info: Grupo, Cargo, Membro desde, Insígnias count.
-  - `/conta/perfil` — Self-editing profile info: Identificador `@nick` (`SPEC-0001`, at top of panel), Imagens (Avatar & Banner), Bio, Título em destaque, Visibilidade, Insígnias em destaque (`manual` or `auto`).
+  - `/conta/perfil` — Self-editing profile info: Identificador `@nick` (`SPEC-0001` / `SPEC-0007`, at top of panel), Imagens (Avatar & Banner), Bio, Título em destaque, Visibilidade, Insígnias em destaque (`manual` or `auto`).
   - `/conta/preferencias` — Preferences: Theme selector (Claro / Escuro).
 - `/admin` — Staff control panel (redirects to `/admin/visao-geral`): `/admin/visao-geral` (shell), `/admin/usuarios`, `/admin/usuarios/:uid`, `/admin/grupos`, `/admin/insignias`, `/admin/insignias/:badgeId`, `/admin/titulos`, `/admin/titulos/:titleId`, `/admin/icones`, `/admin/raridades`, `/admin/categorias`, `/admin/origens`, `/admin/colecoes`, `/admin/forum`, `/admin/conteudo` (shell), `/admin/logs` (shell), `/admin/configuracao`.
 - Navbar Dropdown: Clicking/activating avatar when authenticated opens menu with Meu Perfil (`/perfil`), Configurações (`/conta`), Painel Administrativo (`/admin`, when authorized), and Sair.
 - Admin Access & Gear Icon: Displayed next to avatar button when `!profile.isBanned` and user has `effectivePermissions.accessPanel === true` (or `isStaff === true` / `primaryGroupId === 'admin'`), linking to `/admin`.
 
-Handle & ShortId (`SPEC-0001`):
+Handle & ShortId (`SPEC-0001`, `SPEC-0007`):
   - Every user is assigned a unique alphanumeric `shortId` (`src/lib/shortId.ts`).
-  - Users may claim a unique `@nick` handle (`src/lib/handle.ts`) in `/conta/perfil` (or via the onboarding `HandleBanner`) with a single self-service redefinition (`hasRedefinedHandle`).
+  - Every non-banned authenticated user must claim a unique `@handle` (`src/lib/handle.ts`) in `/configurar-perfil`, backed by atomic reservation in `userHandles/{handle}`.
+  - Users may perform up to 2 personal `@handle` changes in `/conta/perfil` tracked by `handleChangeCount` (`0..2`). Admins with `manageUsers` may change or clear handles via `adminSetHandle` without consuming the personal quota.
   - Public profile routes (`/perfil/:slug`) resolve transparently against UID, `@nick`, or `shortId`.
 
 ## Colour tokens
@@ -501,10 +508,10 @@ Light:
   Brand      #177CE8 (primary)  #0F80B3 (hover)      #108A80 (secondary)  #A9762D (community)
   Feedback   #16A34A (success)  #D97706 (warning)    #DC2626 (error)      #2563EB (info)
 
-// Divergência atual no código (`src/index.css`):
-// - No tema claro (`[data-theme="light"]`), o código usa `--border-strong: #C2C6CC`
-//   e `--border-focus: #BED3E9` (em vez de `#9DA4AF` e `#177CE8`).
-// - Existe a variável `--sombra-1` nomeada em português (contrariando §Language).
-// - `src/index.css` declara ainda tokens auxiliares (`--bg-overlay`, `--text-inverse`,
-//   `--text-on-primary`, `--nav-offset`, `--nav-h`) e usa os nomes `--bg-default` /
-//   `--bg-surface` / `--bg-surface-elevated` e `--border-default` / `--border-subtle`.
+// CSS custom property names in `src/index.css`:
+// `--bg-default`, `--bg-surface`, `--bg-surface-elevated`, `--bg-overlay`,
+// `--text-primary`, `--text-secondary`, `--text-muted`, `--text-inverse`,
+// `--text-on-primary`, `--border-default`, `--border-subtle`, `--border-strong`,
+// `--border-focus`, `--brand-primary`, `--brand-primary-hover`, `--brand-secondary`,
+// `--brand-community`, `--feedback-success`, `--feedback-warning`, `--feedback-error`,
+// `--feedback-info`, `--nav-offset`, `--nav-h`, `--shadow-1`.

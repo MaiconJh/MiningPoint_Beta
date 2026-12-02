@@ -75,8 +75,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ userId, ownMode }) => 
           </div>
         </div>
 
-        {/* Onboarding HandleBanner */}
-        {ownMode && profile && <HandleBanner profile={profile} />}
+        {/* Onboarding HandleBanner (salvaguarda defensiva apenas quando não banido e sem @nick) */}
+        {ownMode && profile && !profile.isBanned && !profile.handle && (
+          <HandleBanner profile={profile} />
+        )}
 
         {/* Two-column body */}
         <div className="flex flex-col lg:flex-row gap-6 items-start">

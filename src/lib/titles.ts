@@ -14,6 +14,8 @@ import {
   grantCollectible,
   revokeCollectible,
   listUserCollectibles,
+  type CollectibleUserSummary,
+  type ListUsersWithCollectibleOptions,
 } from './collectibleLinks';
 
 export interface TitleFormData {
@@ -31,12 +33,7 @@ export interface TitleFormData {
 
 export interface UserWithTitleItem {
   userTitle: UserTitle;
-  user: {
-    uid: string;
-    displayName: string;
-    email: string;
-    photoURL: string | null;
-  };
+  user: CollectibleUserSummary;
 }
 
 const parseTitleDoc = (id: string, data: DocumentData): Title => {
@@ -124,8 +121,11 @@ export const deleteTitle = async (
   titleId: string
 ): Promise<{ success: boolean; error?: string }> => titleRepository.remove(titleId);
 
-export const listUsersWithTitle = async (titleId: string): Promise<UserWithTitleItem[]> => {
-  const items = await listUsersWithCollectible('title', titleId);
+export const listUsersWithTitle = async (
+  titleId: string,
+  options: ListUsersWithCollectibleOptions = {}
+): Promise<UserWithTitleItem[]> => {
+  const items = await listUsersWithCollectible('title', titleId, options);
   return items.map((item) => ({
     userTitle: {
       id: item.userCollectible.id,

@@ -1,10 +1,6 @@
 import {
   doc,
   getDoc,
-  collection,
-  query,
-  where,
-  getDocs,
   type DocumentData,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -14,6 +10,7 @@ import {
   UserBadge,
   FeaturedBadgeItem,
   UserAttributes,
+  MAX_PERSONAL_HANDLE_CHANGES,
 } from '../types/profile';
 import { Title } from '../types/title';
 import { getGroup } from './groups';
@@ -31,6 +28,16 @@ export const DEFAULT_ATTRIBUTES: UserAttributes = {
   community: 0,
   endurance: 0,
   economy: 0,
+};
+
+const normalizeHandleChangeCount = (data: DocumentData): number => {
+  if (typeof data.handleChangeCount === 'number' && !Number.isNaN(data.handleChangeCount)) {
+    return Math.max(0, Math.min(MAX_PERSONAL_HANDLE_CHANGES, Math.floor(data.handleChangeCount)));
+  }
+  if (data.hasRedefinedHandle === true) {
+    return 1;
+  }
+  return 0;
 };
 
 export const normalizeUserProfile = (data: DocumentData, uid: string): UserProfile => {
@@ -71,13 +78,11 @@ export const normalizeUserProfile = (data: DocumentData, uid: string): UserProfi
 
   return {
     uid: data.uid || uid,
-    displayName: data.displayName || '',
-    email: data.email || '',
     photoURL: data.photoURL || null,
     bannerUrl: data.bannerUrl || null,
     shortId: typeof data.shortId === 'string' ? data.shortId : '',
-    handle: typeof data.handle === 'string' && data.handle ? data.handle : null,
-    hasRedefinedHandle: data.hasRedefinedHandle === true,
+    handle: typeof data.handle === 'string' && data.handle.trim() ? data.handle.trim().toLowerCase() : null,
+    handleChangeCount: normalizeHandleChangeCount(data),
     primaryGroupId,
     secondaryGroupIds,
     isStaff: typeof data.isStaff === 'boolean' ? data.isStaff : false,
@@ -99,105 +104,123 @@ export const normalizeUserProfile = (data: DocumentData, uid: string): UserProfi
   };
 };
 
+export const hydrateUserProfileRelations = async (
+  data: DocumentData,
+  uid: string
+): Promise<UserProfile> => {
+  const profile = normalizeUserProfile(data, uid);
+
+  // Resolve primary group
+  let primaryGroup: Group | null = null;
+  if (profile.primaryGroupId) {
+    try {
+      primaryGroup = await getGroup(profile.primaryGroupId);
+    } catch (err) {
+      console.error(`Error resolving primary group ${profile.primaryGroupId}:`, err);
+    }
+  }
+
+  // Resolve secondary groups
+  const secondaryGroups: Group[] = [];
+  if (profile.secondaryGroupIds.length > 0) {
+    const results = await Promise.all(
+      profile.secondaryGroupIds.map((id) => getGroup(id).catch(() => null))
+    );
+    results.forEach((g) => {
+      if (g) secondaryGroups.push(g);
+    });
+  }
+
+  const allGroups = primaryGroup ? [primaryGroup, ...secondaryGroups] : [...secondaryGroups];
+
+  // Derived fields must always reflect the user's assigned groups
+  if (allGroups.length > 0) {
+    profile.effectivePermissions = unionUserPermissions(allGroups);
+    profile.isStaff = deriveIsStaff(allGroups);
+  } else {
+    if (!data.effectivePermissions) {
+      profile.effectivePermissions = unionUserPermissions(allGroups);
+    }
+    if (typeof data.isStaff !== 'boolean') {
+      profile.isStaff = deriveIsStaff(allGroups);
+    }
+  }
+
+  // Admin group safeguard
+  if (profile.primaryGroupId === 'admin') {
+    profile.isStaff = true;
+    profile.effectivePermissions = {
+      accessPanel: true,
+      manageUsers: true,
+      manageGroups: true,
+      manageBadges: true,
+      manageForum: true,
+      manageContent: true,
+      manageCatalogs: true,
+    };
+  }
+
+  profile.group = primaryGroup;
+  profile.primaryGroup = primaryGroup;
+  profile.secondaryGroups = secondaryGroups;
+
+  // Resolve featured title if set and link exists
+  if (db && profile.featuredTitleId) {
+    try {
+      const linkSnap = await getDoc(
+        doc(db, 'userCollectibles', `${uid}_title_${profile.featuredTitleId}`)
+      );
+      if (linkSnap.exists()) {
+        const titleSnap = await getDoc(doc(db, 'titles', profile.featuredTitleId));
+        if (titleSnap.exists()) {
+          const tData = titleSnap.data();
+          profile.featuredTitle = {
+            id: titleSnap.id,
+            name: tData.name || '',
+            description: tData.description || '',
+            color: tData.color || '#8BD0EF',
+            chipStyle: tData.chipStyle,
+            createdAt: tData.createdAt,
+            createdBy: tData.createdBy || '',
+          } as Title;
+        } else {
+          profile.featuredTitle = null;
+        }
+      } else {
+        profile.featuredTitle = null;
+        profile.featuredTitleId = null;
+      }
+    } catch (titleErr) {
+      console.error(`Error resolving featured title ${profile.featuredTitleId}:`, titleErr);
+      profile.featuredTitle = null;
+    }
+  }
+
+  return profile;
+};
+
+/**
+ * Strict profile fetch that distinguishes a missing document (returns null)
+ * from a Firestore read error (throws). Used during auth initialization.
+ */
+export const getUserProfileStrict = async (uid: string): Promise<UserProfile | null> => {
+  if (!db) {
+    throw new Error('Banco de dados indisponível.');
+  }
+  if (!uid) return null;
+
+  const userDocRef = doc(db, 'users', uid);
+  const snap = await getDoc(userDocRef);
+  if (!snap.exists()) {
+    return null;
+  }
+  return hydrateUserProfileRelations(snap.data(), uid);
+};
+
 export const getUserProfile = async (uid: string): Promise<UserProfile | null> => {
   if (!db || !uid) return null;
   try {
-    const userDocRef = doc(db, 'users', uid);
-    const snap = await getDoc(userDocRef);
-    if (!snap.exists()) {
-      return null;
-    }
-    const data = snap.data();
-    const profile = normalizeUserProfile(data, uid);
-
-    // Resolve primary group
-    let primaryGroup: Group | null = null;
-    if (profile.primaryGroupId) {
-      try {
-        primaryGroup = await getGroup(profile.primaryGroupId);
-      } catch (err) {
-        console.error(`Error resolving primary group ${profile.primaryGroupId}:`, err);
-      }
-    }
-
-    // Resolve secondary groups
-    const secondaryGroups: Group[] = [];
-    if (profile.secondaryGroupIds.length > 0) {
-      const results = await Promise.all(
-        profile.secondaryGroupIds.map((id) => getGroup(id).catch(() => null))
-      );
-      results.forEach((g) => {
-        if (g) secondaryGroups.push(g);
-      });
-    }
-
-    const allGroups = primaryGroup ? [primaryGroup, ...secondaryGroups] : [...secondaryGroups];
-
-    // Derived fields must always reflect the user's assigned groups
-    if (allGroups.length > 0) {
-      profile.effectivePermissions = unionUserPermissions(allGroups);
-      profile.isStaff = deriveIsStaff(allGroups);
-    } else {
-      if (!data.effectivePermissions) {
-        profile.effectivePermissions = unionUserPermissions(allGroups);
-      }
-      if (typeof data.isStaff !== 'boolean') {
-        profile.isStaff = deriveIsStaff(allGroups);
-      }
-    }
-
-    // Owner bootstrap safeguard
-    const isOwner = (profile.email || '').toLowerCase().trim() === 'maiconhansen3@gmail.com';
-    if (isOwner || profile.primaryGroupId === 'admin') {
-      profile.isStaff = true;
-      profile.effectivePermissions = {
-        accessPanel: true,
-        manageUsers: true,
-        manageGroups: true,
-        manageBadges: true,
-        manageForum: true,
-        manageContent: true,
-        manageCatalogs: true,
-      };
-    }
-
-    profile.group = primaryGroup;
-    profile.primaryGroup = primaryGroup;
-    profile.secondaryGroups = secondaryGroups;
-
-    // Resolve featured title if set and link exists
-    if (profile.featuredTitleId) {
-      try {
-        const linkSnap = await getDoc(
-          doc(db, 'userCollectibles', `${uid}_title_${profile.featuredTitleId}`)
-        );
-        if (linkSnap.exists()) {
-          const titleSnap = await getDoc(doc(db, 'titles', profile.featuredTitleId));
-          if (titleSnap.exists()) {
-            const tData = titleSnap.data();
-            profile.featuredTitle = {
-              id: titleSnap.id,
-              name: tData.name || '',
-              description: tData.description || '',
-              color: tData.color || '#8BD0EF',
-              chipStyle: tData.chipStyle,
-              createdAt: tData.createdAt,
-              createdBy: tData.createdBy || '',
-            } as Title;
-          } else {
-            profile.featuredTitle = null;
-          }
-        } else {
-          profile.featuredTitle = null;
-          profile.featuredTitleId = null;
-        }
-      } catch (titleErr) {
-        console.error(`Error resolving featured title ${profile.featuredTitleId}:`, titleErr);
-        profile.featuredTitle = null;
-      }
-    }
-
-    return profile;
+    return await getUserProfileStrict(uid);
   } catch (error) {
     console.error('Error fetching user profile:', error);
     return null;

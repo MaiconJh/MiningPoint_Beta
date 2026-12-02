@@ -9,6 +9,11 @@ import Clock from "lucide-react/dist/esm/icons/clock";
 import { Forum, ForumThread } from "../../types/forum";
 import { getUserProfile } from "../../lib/profile";
 import { UserProfile } from "../../types/profile";
+import {
+  getPublicIdentityLabel,
+  getPublicAvatarInitial,
+  getPublicAvatarAlt,
+} from "../../lib/handle";
 
 interface ThreadListItemProps {
   thread: ForumThread;
@@ -77,17 +82,9 @@ export const ThreadListItem: React.FC<ThreadListItemProps> = ({ thread, forum })
   const relativeUpdated = formatRelativeTime(updatedAtDate);
 
   const authorGroupColor = author?.primaryGroup?.color || "var(--brand-primary)";
-  const authorNick = author
-    ? author.handle
-      ? `@${author.handle}`
-      : author.displayName || "Membro"
-    : thread.authorId
-    ? `membro-${thread.authorId.slice(0, 5)}`
-    : "Membro";
-
-  const authorInitial = (author?.displayName || authorNick.replace(/^@/, ""))
-    .charAt(0)
-    .toUpperCase();
+  const authorNick = getPublicIdentityLabel(author?.handle, thread.authorId);
+  const authorInitial = getPublicAvatarInitial(author?.handle);
+  const authorAvatarAlt = getPublicAvatarAlt(author?.handle);
 
   const isSolved = Boolean(forum.features?.solution && thread.solutionCommentId);
   const threadUrl = `/forum/${forum.slug}/${thread.id}`;
@@ -117,7 +114,7 @@ export const ThreadListItem: React.FC<ThreadListItemProps> = ({ thread, forum })
           {author?.photoURL ? (
             <img
               src={author.photoURL}
-              alt={authorNick}
+              alt={authorAvatarAlt}
               className="w-full h-full object-cover"
             />
           ) : (

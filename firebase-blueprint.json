@@ -42,17 +42,15 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "User profile in MiningPoint",
+      "description": "Public user profile in MiningPoint (no personal displayName or email)",
       "type": "object",
       "properties": {
         "uid": { "type": "string" },
-        "displayName": { "type": "string" },
-        "email": { "type": "string", "format": "email" },
         "photoURL": { "type": ["string", "null"] },
         "bannerUrl": { "type": ["string", "null"] },
         "shortId": { "type": "string" },
         "handle": { "type": ["string", "null"] },
-        "hasRedefinedHandle": { "type": "boolean" },
+        "handleChangeCount": { "type": "number", "minimum": 0, "maximum": 2 },
         "primaryGroupId": { "type": "string" },
         "secondaryGroupIds": { "type": "array", "items": { "type": "string" } },
         "isStaff": { "type": "boolean" },
@@ -90,7 +88,31 @@
         "bannedBy": { "type": ["string", "null"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["uid", "displayName", "email", "primaryGroupId", "createdAt"]
+      "required": ["uid", "primaryGroupId", "handleChangeCount", "createdAt"]
+    },
+    "PrivateUserProfile": {
+      "title": "PrivateUserProfile",
+      "description": "Private personal user data isolated from public profile (same UID)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email"]
+    },
+    "UserHandleReservation": {
+      "title": "UserHandleReservation",
+      "description": "Atomic unique reservation index for public @handle identifiers",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
     },
     "Badge": {
       "title": "Badge",
@@ -344,7 +366,15 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "UserProfile" },
-      "description": "Stores user profile data"
+      "description": "Stores public user profile data (composite index: visibility ASC, createdAt DESC)"
+    },
+    "/privateUsers/{userId}": {
+      "schema": { "$ref": "PrivateUserProfile" },
+      "description": "Stores private personal user data (displayName, email) restricted to owner and manageUsers admins"
+    },
+    "/userHandles/{handle}": {
+      "schema": { "$ref": "UserHandleReservation" },
+      "description": "Atomic unique reservation index mapping normalized lowercase handle to owning UID"
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "Group" },

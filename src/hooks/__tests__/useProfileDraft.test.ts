@@ -29,12 +29,11 @@ vi.mock('../../lib/storage', () => ({
 describe('useProfileDraft - suporte a banner e avatar', () => {
   const baseProfile: UserProfile = {
     uid: 'user-1',
-    displayName: 'Usuário Teste',
-    email: 'teste@example.com',
     photoURL: 'https://example.com/avatar.jpg',
     bannerUrl: 'https://example.com/banner.jpg',
     shortId: '1234',
     handle: null,
+    handleChangeCount: 0,
     primaryGroupId: 'visitante',
     secondaryGroupIds: [],
     isStaff: false,

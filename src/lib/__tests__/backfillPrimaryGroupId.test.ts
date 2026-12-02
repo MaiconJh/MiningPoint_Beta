@@ -89,7 +89,7 @@ describe('backfillPrimaryGroupId', () => {
         id: 'user-legacy-1',
         ref: { id: 'user-legacy-1', path: 'users/user-legacy-1' },
         data: () => ({
-          displayName: 'Antigo Usuário',
+          handle: 'antigo_usuario',
           groupId: 'admin',
         }),
       },
@@ -124,7 +124,7 @@ describe('backfillPrimaryGroupId', () => {
         id: 'user-half-migrated',
         ref: { id: 'user-half-migrated', path: 'users/user-half-migrated' },
         data: () => ({
-          displayName: 'Meio Migrado',
+          handle: 'meio_migrado',
           primaryGroupId: 'membro',
           groupId: 'membro',
         }),
@@ -151,7 +151,7 @@ describe('backfillPrimaryGroupId', () => {
         id: 'user-clean',
         ref: { id: 'user-clean', path: 'users/user-clean' },
         data: () => ({
-          displayName: 'Usuário Limpo',
+          handle: 'usuario_limpo',
           primaryGroupId: 'membro',
         }),
       },

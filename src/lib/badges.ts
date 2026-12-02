@@ -1,5 +1,7 @@
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
   query,
   where,
@@ -14,7 +16,13 @@ import {
   listUsersWithCollectible,
   grantCollectible,
   revokeCollectible,
+  type CollectibleUserSummary,
+  type ListUsersWithCollectibleOptions,
 } from './collectibleLinks';
+import {
+  getPrivateUserProfilesByUids,
+  searchPrivateUsers,
+} from './privateProfile';
 
 export interface BadgeFormData {
   name: string;
@@ -30,19 +38,20 @@ export interface BadgeFormData {
 
 export interface UserWithBadgeItem {
   userBadge: UserBadge;
-  user: {
-    uid: string;
-    displayName: string;
-    email: string;
-    photoURL: string | null;
-  };
+  user: CollectibleUserSummary;
 }
 
 export interface SearchUserResult {
   uid: string;
-  displayName: string;
-  email: string;
+  handle: string | null;
+  shortId: string;
   photoURL: string | null;
+  displayName?: string | null;
+  email?: string | null;
+}
+
+export interface SearchUsersOptions {
+  includePrivate?: boolean;
 }
 
 const parseBadgeDoc = (id: string, data: DocumentData): Badge => {
@@ -123,8 +132,11 @@ export const deleteBadge = async (
   badgeId: string
 ): Promise<{ success: boolean; error?: string }> => badgeRepository.remove(badgeId);
 
-export const listUsersWithBadge = async (badgeId: string): Promise<UserWithBadgeItem[]> => {
-  const items = await listUsersWithCollectible('badge', badgeId);
+export const listUsersWithBadge = async (
+  badgeId: string,
+  options: ListUsersWithCollectibleOptions = {}
+): Promise<UserWithBadgeItem[]> => {
+  const items = await listUsersWithCollectible('badge', badgeId, options);
   return items.map((item) => ({
     userBadge: {
       id: item.userCollectible.id,
@@ -162,74 +174,116 @@ export const revokeBadge = async (userBadgeId: string): Promise<void> => {
   return revokeCollectible(userBadgeId);
 };
 
-export const searchUsers = async (searchQuery: string): Promise<SearchUserResult[]> => {
+/**
+ * Searches users for admin pickers.
+ * - Always searches `users` by `@handle`, `shortId`, and exact `uid`.
+ * - Only queries `privateUsers` (`displayName`/`email`) when `options.includePrivate === true`
+ *   (admins with `manageUsers`), preventing `permission-denied` for `manageBadges`-only admins.
+ */
+export const searchUsers = async (
+  searchQuery: string,
+  options: SearchUsersOptions = {}
+): Promise<SearchUserResult[]> => {
   if (!db) return [];
   const qStr = searchQuery.trim();
   if (!qStr) return [];
 
+  const includePrivate = options.includePrivate === true;
+
   try {
     const usersRef = collection(db, 'users');
+    const normalizedHandle = qStr.replace(/^@+/, '').toLowerCase();
     const resultsMap = new Map<string, SearchUserResult>();
 
-    // Prefix search on displayName
-    const qName = query(
+    const handleQuery = normalizedHandle
+      ? query(
+          usersRef,
+          where('handle', '>=', normalizedHandle),
+          where('handle', '<=', normalizedHandle + '\uf8ff'),
+          limit(10)
+        )
+      : null;
+
+    const shortIdQuery = query(
       usersRef,
-      where('displayName', '>=', qStr),
-      where('displayName', '<=', qStr + '\uf8ff'),
+      where('shortId', '>=', qStr),
+      where('shortId', '<=', qStr + '\uf8ff'),
       limit(10)
     );
 
-    // Prefix search on email
-    const qEmail = query(
-      usersRef,
-      where('email', '>=', qStr),
-      where('email', '<=', qStr + '\uf8ff'),
-      limit(10)
-    );
-
-    const [snapName, snapEmail] = await Promise.all([
-      getDocs(qName).catch(() => null),
-      getDocs(qEmail).catch(() => null),
+    const [snapHandle, snapShortId, privateMatches] = await Promise.all([
+      handleQuery ? getDocs(handleQuery).catch(() => null) : Promise.resolve(null),
+      getDocs(shortIdQuery).catch(() => null),
+      includePrivate ? searchPrivateUsers(qStr, 10) : Promise.resolve([]),
     ]);
 
-    snapName?.forEach((d) => {
-      const data = d.data();
-      resultsMap.set(d.id, {
-        uid: d.id,
-        displayName: data.displayName || 'Sem nome',
-        email: data.email || '',
-        photoURL: data.photoURL || null,
+    const addPublicDoc = (id: string, data: DocumentData) => {
+      const existing = resultsMap.get(id);
+      resultsMap.set(id, {
+        uid: id,
+        handle:
+          typeof data.handle === 'string' && data.handle.trim()
+            ? data.handle.trim().toLowerCase()
+            : existing?.handle ?? null,
+        shortId: typeof data.shortId === 'string' ? data.shortId : existing?.shortId ?? '',
+        photoURL: data.photoURL || existing?.photoURL || null,
+        ...(includePrivate
+          ? {
+              displayName: existing?.displayName ?? null,
+              email: existing?.email ?? null,
+            }
+          : {}),
       });
-    });
+    };
 
-    snapEmail?.forEach((d) => {
-      const data = d.data();
-      resultsMap.set(d.id, {
-        uid: d.id,
-        displayName: data.displayName || 'Sem nome',
-        email: data.email || '',
-        photoURL: data.photoURL || null,
+    snapHandle?.forEach((d) => addPublicDoc(d.id, d.data()));
+    snapShortId?.forEach((d) => addPublicDoc(d.id, d.data()));
+
+    // Exact UID match when term looks like a UID
+    if (!resultsMap.has(qStr) && /^[A-Za-z0-9_-]{8,}$/.test(qStr)) {
+      const directSnap = await getDoc(doc(db, 'users', qStr)).catch(() => null);
+      if (directSnap && directSnap.exists()) {
+        addPublicDoc(directSnap.id, directSnap.data());
+      }
+    }
+
+    if (includePrivate) {
+      const privateByUid = new Map<string, { displayName: string; email: string }>();
+      privateMatches.forEach((p) => {
+        privateByUid.set(p.uid, { displayName: p.displayName, email: p.email });
       });
-    });
 
-    // Also try capitalized prefix if starts with lowercase
-    if (qStr.length > 0 && qStr[0] !== qStr[0].toUpperCase()) {
-      const capitalized = qStr[0].toUpperCase() + qStr.slice(1);
-      const qCap = query(
-        usersRef,
-        where('displayName', '>=', capitalized),
-        where('displayName', '<=', capitalized + '\uf8ff'),
-        limit(10)
-      );
-      const snapCap = await getDocs(qCap).catch(() => null);
-      snapCap?.forEach((d) => {
-        const data = d.data();
-        resultsMap.set(d.id, {
-          uid: d.id,
-          displayName: data.displayName || 'Sem nome',
-          email: data.email || '',
-          photoURL: data.photoURL || null,
+      // Hydrate public docs for private matches not yet in resultsMap
+      const missingPublicUids = privateMatches
+        .map((p) => p.uid)
+        .filter((uid) => !resultsMap.has(uid));
+
+      if (missingPublicUids.length > 0) {
+        const publicSnaps = await Promise.all(
+          missingPublicUids.map((uid) => getDoc(doc(db!, 'users', uid)).catch(() => null))
+        );
+        publicSnaps.forEach((s) => {
+          if (s && s.exists()) {
+            addPublicDoc(s.id, s.data());
+          }
         });
+      }
+
+      // Hydrate private docs for public matches missing private info
+      const missingPrivateUids = Array.from(resultsMap.keys()).filter(
+        (uid) => !privateByUid.has(uid)
+      );
+      if (missingPrivateUids.length > 0) {
+        const hydrated = await getPrivateUserProfilesByUids(missingPrivateUids);
+        hydrated.forEach((p, uid) => {
+          privateByUid.set(uid, { displayName: p.displayName, email: p.email });
+        });
+      }
+
+      resultsMap.forEach((entry, uid) => {
+        const priv = privateByUid.get(uid);
+        entry.displayName = priv?.displayName ?? null;
+        entry.email = priv?.email ?? null;
       });
     }
 

@@ -1,11 +1,9 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { doc, updateDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-import { UserProfile, UserVisibility } from '../types/profile';
+import { UserProfile, UserVisibility, MAX_PERSONAL_HANDLE_CHANGES } from '../types/profile';
 import { FeaturedBadgesMode } from '../lib/featuredBadges';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { setHandle, redefineHandle } from '../lib/users';
+import { setHandle, redefineHandle, updateUserDocFields } from '../lib/users';
 import { uploadProfileImage, removeProfileImage, getStorageErrorMessage } from '../lib/storage';
 
 export interface ProfileDraftState {
@@ -146,7 +144,7 @@ export const useProfileDraft = (profile: UserProfile | null): UseProfileDraftRes
   }, [revokeIfBlob]);
 
   const save = useCallback(async (): Promise<boolean> => {
-    if (!user?.uid || !db || !profile || !isDirty || isSaving) {
+    if (!user?.uid || !profile || !isDirty || isSaving) {
       return false;
     }
 
@@ -178,13 +176,15 @@ export const useProfileDraft = (profile: UserProfile | null): UseProfileDraftRes
       if (targetHandle !== originalHandle && targetHandle !== null) {
         if (originalHandle === null) {
           await setHandle(user.uid, targetHandle);
-        } else if (!profile.hasRedefinedHandle) {
+        } else if ((profile.handleChangeCount ?? 0) < MAX_PERSONAL_HANDLE_CHANGES) {
           await redefineHandle(user.uid, targetHandle);
+        } else {
+          throw new Error('Você já atingiu o limite de 2 alterações pessoais de @nick.');
         }
       }
 
       // 3. Handle doc fields (bio, title, visibility, badges, photoURL, bannerUrl)
-      const updates: Record<string, unknown> = {};
+      const updates: Parameters<typeof updateUserDocFields>[1] = {};
 
       if (resolvedBannerUrl !== undefined) {
         updates.bannerUrl = resolvedBannerUrl;
@@ -216,8 +216,7 @@ export const useProfileDraft = (profile: UserProfile | null): UseProfileDraftRes
       }
 
       if (Object.keys(updates).length > 0) {
-        const userRef = doc(db, 'users', user.uid);
-        await updateDoc(userRef, updates);
+        await updateUserDocFields(user.uid, updates);
       }
 
       // Revoga preview blob URLs locais após upload bem-sucedido
@@ -236,7 +235,12 @@ export const useProfileDraft = (profile: UserProfile | null): UseProfileDraftRes
       return true;
     } catch (err) {
       console.warn('Erro ao salvar alterações do perfil:', err);
-      showToast(getStorageErrorMessage(err), 'error');
+      const message =
+        err instanceof Error &&
+        (err.message.includes('@nick') || err.message.includes('alterações pessoais'))
+          ? err.message
+          : getStorageErrorMessage(err);
+      showToast(message, 'error');
       setIsSaving(false);
       return false;
     }

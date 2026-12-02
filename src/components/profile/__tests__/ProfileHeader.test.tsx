@@ -5,11 +5,9 @@ import { ProfileHeader } from '../ProfileHeader';
 import { UserProfile } from '../../../types/profile';
 
 describe('ProfileHeader', () => {
-  it('usa o token de feedback no ícone de check ao copiar link', () => {
+  it('usa o token de feedback no ícone de check ao copiar link e exibe @handle como identidade pública', () => {
     const mockProfile: UserProfile = {
       uid: 'user-1',
-      displayName: 'Explorador Teste',
-      email: 'teste@example.com',
       photoURL: null,
       bannerUrl: null,
       primaryGroupId: 'membro',
@@ -43,9 +41,12 @@ describe('ProfileHeader', () => {
       createdAt: null as any,
       shortId: 'abc1234',
       handle: 'explorador',
+      handleChangeCount: 0,
     };
 
     render(<ProfileHeader profile={mockProfile} />);
+
+    expect(screen.getByRole('heading', { name: '@explorador' })).toBeInTheDocument();
 
     const button = screen.getByTitle('Copiar link do perfil');
     fireEvent.click(button);

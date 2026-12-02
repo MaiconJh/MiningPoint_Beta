@@ -34,6 +34,12 @@ import {
 } from '../../lib/forumReports';
 import { getUserProfile } from '../../lib/profile';
 import { UserProfile } from '../../types/profile';
+import {
+  getPublicIdentityLabel,
+  getPublicAvatarInitial,
+  getPublicAvatarAlt,
+  hasValidHandle,
+} from '../../lib/handle';
 import { ThreadListItem } from './ThreadListItem';
 import { NewThreadForm } from './NewThreadForm';
 
@@ -61,14 +67,6 @@ function getCachedReporterProfile(uid: string): Promise<UserProfile | null> {
   return reporterProfileCache.get(uid)!;
 }
 
-function getInitials(name: string): string {
-  return name
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part.charAt(0).toUpperCase())
-    .join('');
-}
 
 const TargetStatusBadge: React.FC<{ status: ForumReportTargetStatus | undefined }> = ({
   status,
@@ -139,11 +137,10 @@ const ReporterBlock: React.FC<{
     );
   }
 
-  const name =
-    profile?.displayName || (fallbackId ? `membro-${fallbackId.slice(0, 5)}` : 'Membro');
-  const handle = profile?.handle ? `@${profile.handle}` : null;
+  const publicIdentity = getPublicIdentityLabel(profile?.handle, fallbackId);
   const role = profile?.primaryGroup?.name || 'Membro';
-  const initials = getInitials(name) || '?';
+  const initials = getPublicAvatarInitial(profile?.handle);
+  const avatarAlt = getPublicAvatarAlt(profile?.handle);
   const customColor = profile?.primaryGroup?.color;
 
   return (
@@ -162,7 +159,7 @@ const ReporterBlock: React.FC<{
         }
       >
         {profile?.photoURL ? (
-          <img src={profile.photoURL} alt={name} className="w-full h-full object-cover" />
+          <img src={profile.photoURL} alt={avatarAlt} className="w-full h-full object-cover" />
         ) : (
           <span>{initials}</span>
         )}
@@ -172,15 +169,9 @@ const ReporterBlock: React.FC<{
           <span className="text-[0.6875rem] font-bold uppercase tracking-wider text-[var(--text-muted)]">
             Denunciante
           </span>
-          <span className="font-bold text-[var(--text-primary)] truncate">{name}</span>
+          <span className="font-bold text-[var(--text-primary)] truncate">{publicIdentity}</span>
         </div>
         <div className="flex items-center gap-1.5 forum-meta text-[var(--text-muted)] flex-wrap">
-          {handle && (
-            <>
-              <span className="truncate">{handle}</span>
-              <span className="opacity-70">·</span>
-            </>
-          )}
           <span className="truncate">{role}</span>
         </div>
       </div>
@@ -274,7 +265,7 @@ const TargetBlock: React.FC<{
 };
 
 export const ForumView: React.FC<ForumViewProps> = ({ forum }) => {
-  const { user, profile } = useAuth();
+  const { user, profile, initStatus } = useAuth();
   const navigate = useNavigate();
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<SortOption>('recent');
@@ -359,11 +350,16 @@ export const ForumView: React.FC<ForumViewProps> = ({ forum }) => {
     );
   };
 
-  const allowCreate = canCreateThread(forum, user, profile);
-  const allowReviewReports = canReviewReports(forum, user, profile);
+  const canWriteWithHandle =
+    initStatus === 'ready' && !profile?.isBanned && hasValidHandle(profile?.handle);
+  const canCreateByPermission = canCreateThread(forum, user, profile);
+  const allowCreate = canCreateByPermission && canWriteWithHandle;
+  const needsHandleToCreate =
+    Boolean(user) && initStatus === 'needsHandle' && canCreateByPermission;
+  const allowReviewReports = canReviewReports(forum, user, profile) && canWriteWithHandle;
 
   const handleCreateThread = async (data: ForumThreadFormData) => {
-    if (!user) return;
+    if (!user || !canWriteWithHandle) return;
     setSavingThread(true);
     try {
       await createThread(forum.id, data, user.uid);
@@ -478,7 +474,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ forum }) => {
     const repProfile = reporterProfiles[prev.reporterId];
     const who = !prev.reporterId
       ? 'denunciante anônimo'
-      : repProfile?.displayName || `membro-${prev.reporterId.slice(0, 5)}`;
+      : getPublicIdentityLabel(repProfile?.handle, prev.reporterId);
 
     setBusyReport({ id: reportId, action: status });
 
@@ -564,6 +560,15 @@ export const ForumView: React.FC<ForumViewProps> = ({ forum }) => {
               <AlertTriangle className="w-3.5 h-3.5 text-[var(--feedback-warning)]" />
               Denúncias
             </button>
+          )}
+
+          {needsHandleToCreate && (
+            <Link
+              to="/configurar-perfil"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[8px] text-[12px] font-semibold border border-[var(--brand-primary)] bg-[color-mix(in_srgb,var(--brand-primary)_14%,transparent)] text-[var(--brand-primary)] hover:bg-[color-mix(in_srgb,var(--brand-primary)_22%,transparent)] transition-all"
+            >
+              Definir @nick para publicar
+            </Link>
           )}
 
           {allowCreate && !isCreatingThread && (
@@ -677,7 +682,7 @@ export const ForumView: React.FC<ForumViewProps> = ({ forum }) => {
                 onClick={() => setSortBy(tab.key)}
                 className={`flex items-center justify-center h-6 px-3 rounded-[5px] text-[11.5px] font-medium leading-none cursor-pointer transition-all ${
                   isActive
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--sombra-1)]'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-[var(--shadow-1)]'
                     : 'bg-transparent text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
                 }`}
               >

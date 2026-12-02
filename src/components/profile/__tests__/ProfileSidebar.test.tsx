@@ -8,8 +8,6 @@ describe('ProfileSidebar', () => {
   it('alinha offset sticky e respeita hierarquia sem h4', () => {
     const mockProfile: UserProfile = {
       uid: 'user-1',
-      displayName: 'Explorador Teste',
-      email: 'teste@example.com',
       photoURL: null,
       bannerUrl: null,
       primaryGroupId: 'membro',
@@ -43,6 +41,7 @@ describe('ProfileSidebar', () => {
       createdAt: null as any,
       shortId: 'abc1234',
       handle: 'explorador',
+      handleChangeCount: 0,
     };
 
     const mockUserBadges: UserBadge[] = [

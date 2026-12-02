@@ -10,10 +10,11 @@ import { Group } from '../../../types/group';
 describe('MemberCard', () => {
   const baseMember = {
     uid: 'u-123',
-    displayName: 'Rodrigo Faro',
-    email: 'rodrigo@example.com',
     photoURL: 'https://example.com/rodrigo.jpg',
+    bannerUrl: null,
     shortId: 'rodrigo',
+    handle: 'rodrigo_mp',
+    handleChangeCount: 0,
     primaryGroupId: 'mineiro',
     secondaryGroupIds: [],
     primaryGroup: {
@@ -50,21 +51,21 @@ describe('MemberCard', () => {
     },
   ];
 
-  it('renderiza nome, foto do avatar, link do perfil e chips de grupo e títulos', () => {
+  it('renderiza @handle, foto do avatar, link do perfil e chips de grupo e títulos', () => {
     render(
       <MemoryRouter>
         <MemberCard member={baseMember} titles={sampleTitles} />
       </MemoryRouter>
     );
 
-    expect(screen.getByText('Rodrigo Faro')).toBeInTheDocument();
+    expect(screen.getByText('@rodrigo_mp')).toBeInTheDocument();
 
-    const img = screen.getByRole('img', { name: 'Rodrigo Faro' });
+    const img = screen.getByRole('img', { name: 'Avatar de @rodrigo_mp' });
     expect(img).toHaveAttribute('src', 'https://example.com/rodrigo.jpg');
 
     // Link para o perfil
     const links = screen.getAllByRole('link');
-    expect(links[0]).toHaveAttribute('href', '/perfil/rodrigo');
+    expect(links[0]).toHaveAttribute('href', '/perfil/rodrigo_mp');
 
     // Chips
     expect(screen.getByText('Mineiro Veterano')).toBeInTheDocument();
@@ -72,11 +73,11 @@ describe('MemberCard', () => {
     expect(screen.getByText('Explorador Mestre')).toBeInTheDocument();
   });
 
-  it('exibe iniciais quando photoURL for nulo', () => {
+  it('exibe inicial derivada do @handle quando photoURL for nulo', () => {
     const memberWithoutPhoto: UserProfile = {
       ...baseMember,
       photoURL: null,
-      displayName: 'Ana Silva',
+      handle: 'ana_silva',
     };
 
     render(
@@ -86,7 +87,26 @@ describe('MemberCard', () => {
     );
 
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(screen.getByText('AS')).toBeInTheDocument();
+    expect(screen.getByText('A')).toBeInTheDocument();
+    expect(screen.getByText('@ana_silva')).toBeInTheDocument();
+  });
+
+  it('exibe identificador neutro padronizado e inicial M quando handle for nulo', () => {
+    const memberWithoutHandle: UserProfile = {
+      ...baseMember,
+      uid: 'abcdef123456',
+      photoURL: null,
+      handle: null,
+    };
+
+    render(
+      <MemoryRouter>
+        <MemberCard member={memberWithoutHandle} titles={[]} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('membro-abcdef')).toBeInTheDocument();
+    expect(screen.getByText('M')).toBeInTheDocument();
   });
 
   it('omite o chip de grupo quando primaryGroup for nulo', () => {

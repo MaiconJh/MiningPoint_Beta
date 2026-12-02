@@ -1,4 +1,4 @@
-import { collection, query, where, getDocs, limit } from 'firebase/firestore';
+import { collection, doc, getDoc, query, where, getDocs, limit } from 'firebase/firestore';
 import { db } from './firebase';
 
 export const RESERVED_HANDLES = new Set([
@@ -52,8 +52,62 @@ export const validateHandle = (raw: string): ValidationResult => {
   return { valid: true, handle: normalized };
 };
 
-export const profileUrl = (profile: { handle?: string | null; shortId: string }): string => {
-  const identifier = profile.handle || profile.shortId;
+export const hasValidHandle = (handle?: string | null): handle is string => {
+  if (typeof handle !== 'string' || !handle.trim()) return false;
+  return validateHandle(handle).valid;
+};
+
+/**
+ * Standardized public identity label (SPEC-0007 R-07):
+ * - `@handle` when a valid handle exists
+ * - `membro-<first 6 chars of uid>` when UID is available without a valid handle
+ * - `Membro` when neither handle nor UID is available
+ */
+export const getPublicIdentityLabel = (
+  handle?: string | null,
+  uid?: string | null
+): string => {
+  if (hasValidHandle(handle)) {
+    return `@${handle.trim().toLowerCase()}`;
+  }
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  if (cleanUid) {
+    return `membro-${cleanUid.slice(0, 6)}`;
+  }
+  return 'Membro';
+};
+
+export const getPublicAvatarInitial = (handle?: string | null): string => {
+  if (hasValidHandle(handle)) {
+    return handle.trim().charAt(0).toUpperCase();
+  }
+  return 'M';
+};
+
+export const getPublicAvatarAlt = (handle?: string | null): string => {
+  if (hasValidHandle(handle)) {
+    return `Avatar de @${handle.trim().toLowerCase()}`;
+  }
+  return 'Avatar de Membro';
+};
+
+export const getPublicAvatarSeed = (
+  handle?: string | null,
+  uid?: string | null
+): string => {
+  if (hasValidHandle(handle)) {
+    return handle.trim().toLowerCase();
+  }
+  const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+  return cleanUid || 'Membro';
+};
+
+export const profileUrl = (profile: {
+  handle?: string | null;
+  shortId?: string | null;
+  uid?: string | null;
+}): string => {
+  const identifier = profile.handle || profile.shortId || profile.uid || '';
   return `/perfil/${identifier}`;
 };
 
@@ -65,11 +119,12 @@ export const resolveSlugToUid = async (slug: string): Promise<string | null> => 
 
   try {
     const usersRef = collection(db, 'users');
+    const lowerSlug = normalizedSlug.toLowerCase();
 
-    // 1. Try matching handle
+    // 1. Try matching users by handle (publicly readable)
     const handleQuery = query(
       usersRef,
-      where('handle', '==', normalizedSlug.toLowerCase()),
+      where('handle', '==', lowerSlug),
       limit(1)
     );
     const handleSnap = await getDocs(handleQuery);
@@ -86,6 +141,19 @@ export const resolveSlugToUid = async (slug: string): Promise<string | null> => 
     const shortIdSnap = await getDocs(shortIdQuery);
     if (!shortIdSnap.empty) {
       return shortIdSnap.docs[0].id;
+    }
+
+    // 3. Fallback to userHandles reservation doc when authenticated
+    try {
+      const reservationSnap = await getDoc(doc(db, 'userHandles', lowerSlug));
+      if (reservationSnap.exists()) {
+        const uid = reservationSnap.data()?.uid;
+        if (typeof uid === 'string' && uid.trim()) {
+          return uid;
+        }
+      }
+    } catch {
+      // Unauthenticated visitors cannot read userHandles; ignore silently
     }
 
     return null;

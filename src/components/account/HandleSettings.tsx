@@ -3,7 +3,7 @@ import CopyIcon from 'lucide-react/dist/esm/icons/copy';
 import CheckIcon from 'lucide-react/dist/esm/icons/check';
 import AlertTriangleIcon from 'lucide-react/dist/esm/icons/alert-triangle';
 import AtSignIcon from 'lucide-react/dist/esm/icons/at-sign';
-import { UserProfile } from '../../types/profile';
+import { UserProfile, MAX_PERSONAL_HANDLE_CHANGES } from '../../types/profile';
 import { validateHandle, profileUrl } from '../../lib/handle';
 import { ConfirmHandleModal } from './ConfirmHandleModal';
 import { useToast } from '../../context/ToastContext';
@@ -28,7 +28,9 @@ export const HandleSettings: React.FC<HandleSettingsProps> = ({
   const [pendingHandle, setPendingHandle] = useState('');
 
   const currentHandle = profile.handle;
-  const hasRedefined = profile.hasRedefinedHandle === true;
+  const changeCount = Math.max(0, profile.handleChangeCount ?? 0);
+  const remainingChanges = Math.max(0, MAX_PERSONAL_HANDLE_CHANGES - changeCount);
+  const limitReached = currentHandle !== null && remainingChanges === 0;
   const shortId = profile.shortId;
 
   const fullProfileUrl = `${window.location.origin}${profileUrl({
@@ -59,15 +61,19 @@ export const HandleSettings: React.FC<HandleSettingsProps> = ({
       return;
     }
 
-    const newHandleNormalized = inputVal.trim().toLowerCase();
+    const newHandleNormalized = valResult.handle;
 
     if (currentHandle === null) {
-      // First definition: Apply directly to draft without modal
+      // Initial definition: apply directly to draft without confirmation modal
       onUpdateDraftHandle(newHandleNormalized);
       setInputVal('');
       showToast('@nick aplicado. Clique em Salvar alterações para confirmar.');
-    } else if (!hasRedefined) {
-      // Redefinition: Open confirmation modal first
+    } else if (!limitReached) {
+      if (newHandleNormalized === currentHandle) {
+        showToast('Este já é o seu @nick atual.', 'error');
+        return;
+      }
+      // Personal change: open confirmation modal showing remaining quota
       setPendingHandle(newHandleNormalized);
       setIsModalOpen(true);
     }
@@ -78,9 +84,7 @@ export const HandleSettings: React.FC<HandleSettingsProps> = ({
     setIsModalOpen(false);
     setInputVal('');
     setPendingHandle('');
-    showToast(
-      'Redefinição aplicada. Clique em Salvar alterações para confirmar.'
-    );
+    showToast('Alteração aplicada. Clique em Salvar alterações para confirmar.');
   };
 
   return (
@@ -149,21 +153,35 @@ export const HandleSettings: React.FC<HandleSettingsProps> = ({
         </button>
       </div>
 
-      {/* Form / State logic */}
-      {hasRedefined ? (
+      {/* Form / Quota logic */}
+      {limitReached ? (
         <div className="p-4 rounded-lg border border-[color-mix(in_srgb,var(--feedback-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--feedback-warning)_10%,transparent)] flex items-start gap-3">
           <AlertTriangleIcon className="w-5 h-5 text-[var(--feedback-warning)] shrink-0 mt-0.5" />
           <p className="text-xs text-[var(--feedback-warning)] leading-relaxed m-0">
-            Você já utilizou sua única redefinição de @nick. Para alterar novamente, solicite ajuda do suporte.
+            Você já utilizou suas {MAX_PERSONAL_HANDLE_CHANGES} alterações pessoais de @nick (
+            {changeCount}/{MAX_PERSONAL_HANDLE_CHANGES}). Para alterar novamente, solicite ajuda de
+            um administrador.
           </p>
         </div>
       ) : (
         <form onSubmit={handleApplyClick} className="flex flex-col gap-4">
-          {currentHandle !== null && !hasRedefined && (
+          {currentHandle !== null && (
             <div className="p-3.5 rounded-lg border border-[color-mix(in_srgb,var(--feedback-warning)_30%,transparent)] bg-[color-mix(in_srgb,var(--feedback-warning)_10%,transparent)] flex items-start gap-3">
               <AlertTriangleIcon className="w-4 h-4 text-[var(--feedback-warning)] shrink-0 mt-0.5" />
               <p className="text-xs text-[var(--feedback-warning)] leading-relaxed m-0">
-                Esta é a sua <strong>ÚNICA</strong> redefinição de @nick. Escolha com atenção.
+                {remainingChanges === 1 ? (
+                  <>
+                    Você possui <strong>1 alteração pessoal restante</strong> ({changeCount}/
+                    {MAX_PERSONAL_HANDLE_CHANGES} usadas). Esta será sua última alteração por conta
+                    própria.
+                  </>
+                ) : (
+                  <>
+                    Você possui{' '}
+                    <strong>{remainingChanges} alterações pessoais restantes</strong> ({changeCount}/
+                    {MAX_PERSONAL_HANDLE_CHANGES} usadas). Escolha com atenção.
+                  </>
+                )}
               </p>
             </div>
           )}
@@ -205,7 +223,7 @@ export const HandleSettings: React.FC<HandleSettingsProps> = ({
               disabled={!!liveValidationReason || inputVal.trim().length < 3}
               className="px-4 py-2 rounded-lg bg-[var(--brand-primary)] hover:opacity-90 disabled:opacity-40 text-[var(--text-on-primary)] text-xs font-semibold transition-all cursor-pointer disabled:cursor-not-allowed"
             >
-              {currentHandle === null ? 'Aplicar @nick' : 'Redefinir @nick'}
+              {currentHandle === null ? 'Aplicar @nick' : 'Alterar @nick'}
             </button>
           </div>
         </form>
@@ -216,6 +234,7 @@ export const HandleSettings: React.FC<HandleSettingsProps> = ({
         isOpen={isModalOpen}
         currentHandle={currentHandle}
         newHandle={pendingHandle}
+        remainingChanges={remainingChanges}
         onConfirm={handleConfirmModal}
         onCancel={() => setIsModalOpen(false)}
       />

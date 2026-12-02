@@ -59,12 +59,11 @@ const createMockForum = (overrides?: Partial<Forum>): Forum => ({
 
 const createMockProfile = (overrides?: Partial<UserProfile>): UserProfile => ({
   uid: 'user-1',
-  displayName: 'Minerador',
-  email: 'miner@example.com',
   photoURL: null,
   bannerUrl: null,
   shortId: 'MIN123',
   handle: 'miner',
+  handleChangeCount: 0,
   primaryGroupId: 'membro',
   secondaryGroupIds: [],
   isStaff: false,

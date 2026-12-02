@@ -23,7 +23,7 @@ export interface ChipStyle {
     letterSpacing?: 'normal' | 'wide' | 'wider';
   };
   effects?: {
-    shadow?: boolean; // uses --sombra-1
+    shadow?: boolean; // uses --shadow-1
     glow?: {
       enabled: boolean;
       color?: string; // hex, defaults to border color

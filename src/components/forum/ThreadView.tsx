@@ -62,6 +62,12 @@ import {
 } from '../../lib/forumReactions';
 import { createReport } from '../../lib/forumReports';
 import { getUserProfile } from '../../lib/profile';
+import {
+  getPublicIdentityLabel,
+  getPublicAvatarInitial,
+  getPublicAvatarAlt,
+  hasValidHandle,
+} from '../../lib/handle';
 import { UserProfile } from '../../types/profile';
 import { CommentForm } from './CommentForm';
 import { Chip } from '../chip/Chip';
@@ -89,7 +95,7 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
   comments,
   onReload,
 }) => {
-  const { user, profile } = useAuth();
+  const { user, profile, initStatus } = useAuth();
   const navigate = useNavigate();
 
   // Author profile of the main thread
@@ -127,17 +133,20 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
     }
   }, []);
 
+  const canWriteWithHandle =
+    initStatus === 'ready' && !profile?.isBanned && hasValidHandle(profile?.handle);
+
   // Permissions
-  const allowComment = canComment(forum, user, profile, thread);
-  const allowEditThread = canEditThread(forum, thread, user, profile);
-  const allowDeleteThread = canDeleteThread(forum, thread, user, profile);
-  const allowPin = canPinThread(forum, user, profile);
-  const allowLock = canLockThread(forum, user, profile);
-  const allowMove = canMoveThread(forum, user, profile);
-  const allowRemoveThread = canRemoveThread(forum, user, profile);
-  const allowSolution = canMarkSolution(forum, thread, user, profile);
-  const allowReact = canReact(forum, user, profile);
-  const allowReport = canReport(forum, user, profile);
+  const allowComment = canWriteWithHandle && canComment(forum, user, profile, thread);
+  const allowEditThread = canWriteWithHandle && canEditThread(forum, thread, user, profile);
+  const allowDeleteThread = canWriteWithHandle && canDeleteThread(forum, thread, user, profile);
+  const allowPin = canWriteWithHandle && canPinThread(forum, user, profile);
+  const allowLock = canWriteWithHandle && canLockThread(forum, user, profile);
+  const allowMove = canWriteWithHandle && canMoveThread(forum, user, profile);
+  const allowRemoveThread = canWriteWithHandle && canRemoveThread(forum, user, profile);
+  const allowSolution = canWriteWithHandle && canMarkSolution(forum, thread, user, profile);
+  const allowReact = canWriteWithHandle && canReact(forum, user, profile);
+  const allowReport = canWriteWithHandle && canReport(forum, user, profile);
 
   // States
   const [savingComment, setSavingComment] = useState(false);
@@ -600,12 +609,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
   const category = forum.categories?.find((c) => c.id === thread.categoryId);
 
   const authorGroupColor = threadAuthor?.primaryGroup?.color || 'var(--brand-primary)';
-  const authorLabel: string | null = threadAuthor?.handle
-    ? `@${threadAuthor.handle}`
-    : threadAuthor?.displayName || null;
-  const authorInitial = threadAuthor?.displayName
-    ? threadAuthor.displayName.charAt(0).toUpperCase()
-    : null;
+  const authorLabel = getPublicIdentityLabel(threadAuthor?.handle, thread.authorId);
+  const authorInitial = getPublicAvatarInitial(threadAuthor?.handle);
+  const authorAvatarAlt = getPublicAvatarAlt(threadAuthor?.handle);
 
   const formattedDate = thread.createdAt?.toDate
     ? thread.createdAt.toDate().toLocaleDateString('pt-BR', {
@@ -775,26 +781,24 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
                   {threadAuthor?.photoURL ? (
                     <img
                       src={threadAuthor.photoURL}
-                      alt={authorLabel ?? ''}
+                      alt={authorAvatarAlt}
                       className="w-full h-full object-cover"
                     />
-                  ) : authorInitial ? (
+                  ) : (
                     <span
                       className="forum-title font-bold"
                       style={{ color: authorGroupColor }}
                     >
                       {authorInitial}
                     </span>
-                  ) : null}
+                  )}
                 </div>
 
                 <div>
                   <div className="flex items-center gap-2">
-                    {authorLabel && (
-                      <span className="forum-body font-bold text-[var(--text-primary)]">
-                        {authorLabel}
-                      </span>
-                    )}
+                    <span className="forum-body font-bold text-[var(--text-primary)]">
+                      {authorLabel}
+                    </span>
                     {threadAuthor?.primaryGroup && (
                       <Chip
                         label={threadAuthor.primaryGroup.name}
@@ -964,6 +968,22 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
             <div className="p-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-center forum-meta text-[var(--feedback-warning)] font-medium">
               Este tópico está trancado para novas respostas.
             </div>
+          ) : user && initStatus === 'needsHandle' && !profile?.isBanned ? (
+            <div className="p-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] flex flex-col sm:flex-row items-center justify-between gap-3">
+              <span className="forum-meta text-[var(--text-secondary)]">
+                Defina seu @nick para comentar e interagir neste tópico.
+              </span>
+              <Link
+                to="/configurar-perfil"
+                className="px-4 py-2 rounded-lg text-xs font-semibold bg-[var(--brand-primary)] text-[var(--text-on-primary)] hover:bg-[var(--brand-primary-hover)] transition-colors shrink-0"
+              >
+                Definir @nick
+              </Link>
+            </div>
+          ) : user && initStatus === 'error' ? (
+            <div className="p-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-center forum-meta text-[var(--text-muted)]">
+              Sua conta está em modo somente leitura devido a um erro de inicialização.
+            </div>
           ) : (
             <div className="p-4 rounded-xl border border-[var(--border-default)] bg-[var(--bg-surface)] text-center forum-meta text-[var(--text-muted)]">
               Você não possui permissão para comentar neste fórum.
@@ -1039,10 +1059,9 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
             <div className="space-y-2 pt-1">
               {participants.map((p) => {
                 const pColor = p.primaryGroup?.color || 'var(--brand-primary)';
-                const pLabel: string | null = p.handle ? `@${p.handle}` : p.displayName || null;
-                const pInitial = p.displayName
-                  ? p.displayName.charAt(0).toUpperCase()
-                  : null;
+                const pLabel = getPublicIdentityLabel(p.handle, p.uid);
+                const pInitial = getPublicAvatarInitial(p.handle);
+                const pAlt = getPublicAvatarAlt(p.handle);
 
                 return (
                   <div
@@ -1054,19 +1073,17 @@ export const ThreadView: React.FC<ThreadViewProps> = ({
                       style={{ borderColor: pColor }}
                     >
                       {p.photoURL ? (
-                        <img src={p.photoURL} alt={pLabel ?? ''} className="w-full h-full object-cover" />
-                      ) : pInitial ? (
+                        <img src={p.photoURL} alt={pAlt} className="w-full h-full object-cover" />
+                      ) : (
                         <span className="forum-meta font-bold" style={{ color: pColor }}>
                           {pInitial}
                         </span>
-                      ) : null}
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      {pLabel && (
-                        <span className="forum-meta font-semibold text-[var(--text-primary)] truncate block">
-                          {pLabel}
-                        </span>
-                      )}
+                      <span className="forum-meta font-semibold text-[var(--text-primary)] truncate block">
+                        {pLabel}
+                      </span>
                       {p.primaryGroup && (
                         <Chip
                           label={p.primaryGroup.name}
@@ -1614,7 +1631,7 @@ const CommentCard: React.FC<CommentCardProps> = ({
   onSaveEdit,
   onCancelEdit,
 }) => {
-  const { user, profile } = useAuth();
+  const { user, profile, initStatus } = useAuth();
   const [commentAuthor, setCommentAuthor] = useState<UserProfile | null>(null);
   const [showPicker, setShowPicker] = useState(false);
 
@@ -1630,8 +1647,11 @@ const CommentCard: React.FC<CommentCardProps> = ({
     };
   }, [comment.authorId]);
 
-  const allowEdit = canEditComment(forum, comment, thread, user, profile);
-  const allowDelete = canDeleteComment(forum, comment, thread, user, profile);
+  const canWriteWithHandle =
+    initStatus === 'ready' && !profile?.isBanned && hasValidHandle(profile?.handle);
+  const allowEdit = canWriteWithHandle && canEditComment(forum, comment, thread, user, profile);
+  const allowDelete = canWriteWithHandle && canDeleteComment(forum, comment, thread, user, profile);
+  const allowReplyAction = canWriteWithHandle && canComment(forum, user, profile, thread);
 
   const formattedDate = comment.createdAt?.toDate
     ? comment.createdAt.toDate().toLocaleDateString('pt-BR', {
@@ -1643,12 +1663,9 @@ const CommentCard: React.FC<CommentCardProps> = ({
     : '';
 
   const authorGroupColor = commentAuthor?.primaryGroup?.color || 'var(--brand-primary)';
-  const authorLabel: string | null = commentAuthor?.handle
-    ? `@${commentAuthor.handle}`
-    : commentAuthor?.displayName || null;
-  const authorInitial = commentAuthor?.displayName
-    ? commentAuthor.displayName.charAt(0).toUpperCase()
-    : null;
+  const authorLabel = getPublicIdentityLabel(commentAuthor?.handle, comment.authorId);
+  const authorInitial = getPublicAvatarInitial(commentAuthor?.handle);
+  const authorAvatarAlt = getPublicAvatarAlt(commentAuthor?.handle);
 
   const hasChildren = childComments.length > 0;
 
@@ -1679,21 +1696,19 @@ const CommentCard: React.FC<CommentCardProps> = ({
             style={{ borderColor: authorGroupColor }}
           >
             {commentAuthor?.photoURL ? (
-              <img src={commentAuthor.photoURL} alt={authorLabel ?? ''} className="w-full h-full object-cover" />
-            ) : authorInitial ? (
+              <img src={commentAuthor.photoURL} alt={authorAvatarAlt} className="w-full h-full object-cover" />
+            ) : (
               <span className="forum-meta font-bold" style={{ color: authorGroupColor }}>
                 {authorInitial}
               </span>
-            ) : null}
+            )}
           </div>
 
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              {authorLabel && (
-                <span className="forum-body font-bold text-[var(--text-primary)]">
-                  {authorLabel}
-                </span>
-              )}
+              <span className="forum-body font-bold text-[var(--text-primary)]">
+                {authorLabel}
+              </span>
               {commentAuthor?.primaryGroup && (
                 <Chip
                   label={commentAuthor.primaryGroup.name}
@@ -1734,7 +1749,7 @@ const CommentCard: React.FC<CommentCardProps> = ({
             </button>
           )}
 
-          {forum.threadStructure === 'quoted' && !comment.isRemoved && (
+          {forum.threadStructure === 'quoted' && allowReplyAction && !comment.isRemoved && (
             <button
               type="button"
               onClick={() => onQuote(comment)}
@@ -1746,7 +1761,7 @@ const CommentCard: React.FC<CommentCardProps> = ({
             </button>
           )}
 
-          {forum.threadStructure === 'nested' && !comment.isRemoved && (
+          {forum.threadStructure === 'nested' && allowReplyAction && !comment.isRemoved && (
             <button
               type="button"
               onClick={() => onReplyParent(comment.id)}

@@ -1,15 +1,20 @@
 import React, { useState, useEffect, useCallback, useTransition } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { UserProfile } from '../../types/profile';
 import { Group } from '../../types/group';
 import { listGroups } from '../../lib/groups';
 import {
-  listUsers,
+  listAdminUsers,
+  AdminUserItem,
   bulkAssignGroup,
   recomputeUser,
   recomputeAllUsers,
 } from '../../lib/users';
 import { getAvatarColor, getInitials } from '../../lib/avatar';
+import {
+  getPublicAvatarAlt,
+  getPublicAvatarInitial,
+  getPublicAvatarSeed,
+} from '../../lib/handle';
 import { BulkAssignPanel } from '../../components/admin/BulkAssignPanel';
 import { Chip } from '../../components/chip/Chip';
 import type { DocumentSnapshot } from 'firebase/firestore';
@@ -18,7 +23,7 @@ export const AdminUsers: React.FC = () => {
   const navigate = useNavigate();
   const [, startTransition] = useTransition();
 
-  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -44,12 +49,12 @@ export const AdminUsers: React.FC = () => {
   const fetchUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await listUsers({
+      const res = await listAdminUsers({
         limitCount: 25,
         searchQuery: searchQuery.trim() || null,
         groupId: selectedGroupFilter !== 'all' ? selectedGroupFilter : null,
       });
-      setUsers(res.users);
+      setUsers(res.items);
       setLastDoc(res.lastDoc);
       setHasMore(res.hasMore);
       setSelectedUids(new Set());
@@ -69,13 +74,13 @@ export const AdminUsers: React.FC = () => {
     if (!lastDoc || loadingMore) return;
     setLoadingMore(true);
     try {
-      const res = await listUsers({
+      const res = await listAdminUsers({
         limitCount: 25,
         lastDoc,
         searchQuery: searchQuery.trim() || null,
         groupId: selectedGroupFilter !== 'all' ? selectedGroupFilter : null,
       });
-      setUsers((prev) => [...prev, ...res.users]);
+      setUsers((prev) => [...prev, ...res.items]);
       setLastDoc(res.lastDoc);
       setHasMore(res.hasMore);
     } catch (err) {
@@ -97,7 +102,7 @@ export const AdminUsers: React.FC = () => {
     if (selectedUids.size === users.length) {
       setSelectedUids(new Set());
     } else {
-      setSelectedUids(new Set(users.map((u) => u.uid)));
+      setSelectedUids(new Set(users.map((item) => item.profile.uid)));
     }
   };
 
@@ -248,7 +253,7 @@ export const AdminUsers: React.FC = () => {
                 setSearchQuery(val);
               });
             }}
-            placeholder="Buscar por nome ou email"
+            placeholder="Buscar por @nick, nome ou e-mail"
             className="w-full px-3.5 py-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-default)] text-[var(--text-primary)] placeholder-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-primary)] text-sm"
           />
         </div>
@@ -331,7 +336,7 @@ export const AdminUsers: React.FC = () => {
         ) : users.length === 0 ? (
           <div className="p-8 text-center text-sm text-[var(--text-secondary)]">
             {searchQuery || selectedGroupFilter !== 'all'
-              ? 'Nenhum usuário encontrado.'
+              ? 'Nenhum usuário encontrado para a busca informada.'
               : 'Nenhum usuário cadastrado.'}
           </div>
         ) : (
@@ -344,6 +349,7 @@ export const AdminUsers: React.FC = () => {
                       type="checkbox"
                       checked={isAllSelected}
                       onChange={handleToggleSelectAll}
+                      aria-label="Selecionar todos os usuários"
                       className="cursor-pointer rounded text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
                     />
                   </th>
@@ -353,13 +359,31 @@ export const AdminUsers: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-sm">
-                {users.map((u) => {
+                {users.map((item) => {
+                  const u = item.profile;
+                  const priv = item.privateProfile;
                   const isSelected = selectedUids.has(u.uid);
-                  const avatarColor = getAvatarColor(u.displayName || u.uid);
-                  const initials = getInitials(u.displayName || u.email || '?');
-                  const primaryColor = u.primaryGroup?.color || '#8BD0EF';
+                  const displayName = priv?.displayName?.trim() || '';
+                  const primaryTitle =
+                    displayName || 'Dados privados não encontrados';
+                  const handleLabel = u.handle ? `@${u.handle}` : 'Sem @nick';
+                  const emailLabel = priv?.email?.trim() || '—';
+
+                  const avatarSeed =
+                    displayName || getPublicAvatarSeed(u.handle, u.uid);
+                  const avatarColor = getAvatarColor(avatarSeed);
+                  const initials = displayName
+                    ? getInitials(displayName)
+                    : getPublicAvatarInitial(u.handle);
+                  const avatarAlt =
+                    displayName || getPublicAvatarAlt(u.handle);
+
+                  const primaryColor =
+                    u.primaryGroup?.color || 'var(--brand-primary)';
                   const primaryName = u.primaryGroup?.name || 'Visitante';
-                  const secondaryNames = (u.secondaryGroups || []).map((g) => g.name).join(', ');
+                  const secondaryNames = (u.secondaryGroups || [])
+                    .map((g) => g.name)
+                    .join(', ');
                   const secondaryCount = (u.secondaryGroups || []).length;
 
                   return (
@@ -367,7 +391,9 @@ export const AdminUsers: React.FC = () => {
                       key={u.uid}
                       onClick={() => navigate(`/admin/usuarios/${u.uid}`)}
                       className={`hover:bg-[var(--bg-surface-elevated)] transition-colors cursor-pointer ${
-                        isSelected ? 'bg-[color-mix(in_srgb,var(--brand-primary)_6%,transparent)]' : ''
+                        isSelected
+                          ? 'bg-[color-mix(in_srgb,var(--brand-primary)_6%,transparent)]'
+                          : ''
                       }`}
                     >
                       {/* Checkbox */}
@@ -379,17 +405,18 @@ export const AdminUsers: React.FC = () => {
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => handleToggleSelectRow(u.uid)}
+                          aria-label={`Selecionar ${primaryTitle}`}
                           className="cursor-pointer rounded text-[var(--brand-primary)] focus:ring-[var(--brand-primary)]"
                         />
                       </td>
 
-                      {/* User Avatar + Name + Email */}
+                      {/* User Avatar + Private Name + @handle + Email */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
                           {u.photoURL ? (
                             <img
                               src={u.photoURL}
-                              alt={u.displayName}
+                              alt={avatarAlt}
                               className="w-8 h-8 rounded-full object-cover shrink-0"
                             />
                           ) : (
@@ -401,11 +428,22 @@ export const AdminUsers: React.FC = () => {
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="font-medium text-[var(--text-primary)] truncate">
-                              {u.displayName || 'Sem nome'}
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`font-medium truncate ${
+                                  displayName
+                                    ? 'text-[var(--text-primary)]'
+                                    : 'text-[var(--text-muted)] italic'
+                                }`}
+                              >
+                                {primaryTitle}
+                              </span>
+                              <span className="font-mono text-xs text-[var(--brand-primary)] shrink-0">
+                                {handleLabel}
+                              </span>
                             </div>
                             <div className="text-xs text-[var(--text-secondary)] truncate">
-                              {u.email}
+                              {emailLabel}
                             </div>
                           </div>
                         </div>

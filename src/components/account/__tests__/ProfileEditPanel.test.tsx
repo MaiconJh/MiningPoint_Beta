@@ -45,7 +45,12 @@ describe('ProfileEditPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     (useAuth as any).mockReturnValue({
-      profile: { displayName: 'Explorador Teste' },
+      profile: {
+        uid: 'user-1',
+        handle: 'alfa',
+        handleChangeCount: 0,
+        shortId: 'alfa01',
+      },
     });
     (useToast as any).mockReturnValue({
       showToast: mockShowToast,

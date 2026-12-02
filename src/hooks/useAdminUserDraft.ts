@@ -1,7 +1,12 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { UserProfile, UserVisibility } from '../types/profile';
+import {
+  UserProfile,
+  PrivateUserProfile,
+  UserVisibility,
+} from '../types/profile';
 import { useToast } from '../context/ToastContext';
 import { updateUserDocFields, setVisibility } from '../lib/users';
+import { updatePrivateUserDisplayName } from '../lib/privateProfile';
 
 export interface AdminUserDraftState {
   displayName: string;
@@ -14,7 +19,10 @@ export interface AdminUserDraftState {
 
 export interface UseAdminUserDraftResult {
   draft: AdminUserDraftState;
-  setField: <K extends keyof AdminUserDraftState>(key: K, value: AdminUserDraftState[K]) => void;
+  setField: <K extends keyof AdminUserDraftState>(
+    key: K,
+    value: AdminUserDraftState[K]
+  ) => void;
   isDirty: boolean;
   isSaving: boolean;
   reset: () => void;
@@ -23,13 +31,14 @@ export interface UseAdminUserDraftResult {
 
 export const useAdminUserDraft = (
   uid: string,
-  initialProfile: UserProfile | null
+  initialProfile: UserProfile | null,
+  initialPrivateProfile: PrivateUserProfile | null = null
 ): UseAdminUserDraftResult => {
   const { showToast } = useToast();
 
   const initialDraft = useMemo<AdminUserDraftState>(() => {
     return {
-      displayName: initialProfile?.displayName || '',
+      displayName: initialPrivateProfile?.displayName || '',
       photoURL: initialProfile?.photoURL || '',
       bio: initialProfile?.bio || '',
       featuredTitleId: initialProfile?.featuredTitleId || null,
@@ -37,7 +46,7 @@ export const useAdminUserDraft = (
       visibility: initialProfile?.visibility === 'private' ? 'private' : 'public',
     };
   }, [
-    initialProfile?.displayName,
+    initialPrivateProfile?.displayName,
     initialProfile?.photoURL,
     initialProfile?.bio,
     initialProfile?.featuredTitleId,
@@ -53,7 +62,10 @@ export const useAdminUserDraft = (
   }, [initialDraft]);
 
   const setField = useCallback(
-    <K extends keyof AdminUserDraftState>(key: K, value: AdminUserDraftState[K]) => {
+    <K extends keyof AdminUserDraftState>(
+      key: K,
+      value: AdminUserDraftState[K]
+    ) => {
       setDraft((prev) => ({
         ...prev,
         [key]: value,
@@ -65,11 +77,13 @@ export const useAdminUserDraft = (
   const isDirty = useMemo(() => {
     if (!initialProfile) return false;
 
-    const nameChanged = draft.displayName !== (initialProfile.displayName || '');
+    const nameChanged =
+      draft.displayName !== (initialPrivateProfile?.displayName || '');
     const photoChanged = draft.photoURL !== (initialProfile.photoURL || '');
     const bioChanged = draft.bio !== (initialProfile.bio || '');
     const titleChanged =
-      (draft.featuredTitleId || null) !== (initialProfile.featuredTitleId || null);
+      (draft.featuredTitleId || null) !==
+      (initialProfile.featuredTitleId || null);
     const visChanged = draft.visibility !== initialProfile.visibility;
 
     const origBadges = initialProfile.featuredBadges || [];
@@ -77,8 +91,15 @@ export const useAdminUserDraft = (
       draft.featuredBadges.length !== origBadges.length ||
       draft.featuredBadges.some((id, idx) => id !== origBadges[idx]);
 
-    return nameChanged || photoChanged || bioChanged || titleChanged || visChanged || badgesChanged;
-  }, [draft, initialProfile]);
+    return (
+      nameChanged ||
+      photoChanged ||
+      bioChanged ||
+      titleChanged ||
+      visChanged ||
+      badgesChanged
+    );
+  }, [draft, initialProfile, initialPrivateProfile]);
 
   const reset = useCallback(() => {
     setDraft(initialDraft);
@@ -92,21 +113,31 @@ export const useAdminUserDraft = (
     setIsSaving(true);
 
     try {
-      const updates: Partial<
-        Pick<UserProfile, 'displayName' | 'photoURL' | 'bio' | 'featuredTitleId' | 'featuredBadges'>
+      const nameChanged =
+        draft.displayName !== (initialPrivateProfile?.displayName || '');
+
+      if (nameChanged) {
+        await updatePrivateUserDisplayName(uid, draft.displayName);
+      }
+
+      const publicUpdates: Partial<
+        Pick<
+          UserProfile,
+          'photoURL' | 'bio' | 'featuredTitleId' | 'featuredBadges'
+        >
       > = {};
 
-      if (draft.displayName !== (initialProfile.displayName || '')) {
-        updates.displayName = draft.displayName;
-      }
       if (draft.photoURL !== (initialProfile.photoURL || '')) {
-        updates.photoURL = draft.photoURL.trim() || null;
+        publicUpdates.photoURL = draft.photoURL.trim() || null;
       }
       if (draft.bio !== (initialProfile.bio || '')) {
-        updates.bio = draft.bio;
+        publicUpdates.bio = draft.bio;
       }
-      if ((draft.featuredTitleId || null) !== (initialProfile.featuredTitleId || null)) {
-        updates.featuredTitleId = draft.featuredTitleId || null;
+      if (
+        (draft.featuredTitleId || null) !==
+        (initialProfile.featuredTitleId || null)
+      ) {
+        publicUpdates.featuredTitleId = draft.featuredTitleId || null;
       }
 
       const origBadges = initialProfile.featuredBadges || [];
@@ -115,11 +146,11 @@ export const useAdminUserDraft = (
         draft.featuredBadges.some((id, idx) => id !== origBadges[idx]);
 
       if (badgesChanged) {
-        updates.featuredBadges = draft.featuredBadges;
+        publicUpdates.featuredBadges = draft.featuredBadges;
       }
 
-      if (Object.keys(updates).length > 0) {
-        await updateUserDocFields(uid, updates);
+      if (Object.keys(publicUpdates).length > 0) {
+        await updateUserDocFields(uid, publicUpdates);
       }
 
       if (draft.visibility !== initialProfile.visibility) {
@@ -130,12 +161,23 @@ export const useAdminUserDraft = (
       setIsSaving(false);
       return true;
     } catch (err) {
-      console.error('Erro ao salvar alterações do perfil pelo administrador:', err);
+      console.error(
+        'Erro ao salvar alterações do perfil pelo administrador:',
+        err
+      );
       showToast('Não foi possível salvar. Tente novamente.', 'error');
       setIsSaving(false);
       return false;
     }
-  }, [uid, initialProfile, draft, isDirty, isSaving, showToast]);
+  }, [
+    uid,
+    initialProfile,
+    initialPrivateProfile,
+    draft,
+    isDirty,
+    isSaving,
+    showToast,
+  ]);
 
   return {
     draft,

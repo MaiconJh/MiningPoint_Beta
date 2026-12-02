@@ -5,7 +5,8 @@
  * 1. Filtros e ordenação operam sobre a página carregada, não sobre o conjunto total no Firestore.
  *    Buscar alguém que está na página 5 não retorna resultado até que a página seja carregada via "Carregar mais".
  * 2. Documentos legados de usuários sem o campo `visibility` são excluídos pela query `onlyPublic`.
- * 3. Busca no cliente por `displayName` (case-insensitive, includes), consistente com os demais filtros.
+ * 3. Busca e ordenação no cliente operam exclusivamente sobre `@handle` (e `shortId` / fallback neutro),
+ *    nunca sobre dados pessoais (`displayName`/`email`).
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -17,6 +18,7 @@ import { listUsers } from '../lib/users';
 import { listGroups } from '../lib/groups';
 import { listUserCollectibles } from '../lib/collectibleLinks';
 import { listTitlesByIds } from '../lib/titles';
+import { getPublicIdentityLabel } from '../lib/handle';
 
 export interface UseMembersResult {
   members: UserProfile[];
@@ -175,12 +177,18 @@ export const useMembers = (): UseMembersResult => {
   const members = useMemo(() => {
     let result = [...rawUsers];
 
-    // 1. Busca por nome (case-insensitive, includes)
-    const normalizedQuery = searchQuery.trim().toLowerCase();
-    if (normalizedQuery) {
-      result = result.filter((u) =>
-        (u.displayName || '').toLowerCase().includes(normalizedQuery)
-      );
+    // 1. Busca pública exclusiva por @handle (removendo '@' inicial), shortId ou rótulo público neutro
+    const trimmedQuery = searchQuery.trim().toLowerCase();
+    if (trimmedQuery) {
+      const normalizedHandleQuery = trimmedQuery.replace(/^@+/, '');
+      result = result.filter((u) => {
+        const handleMatch = (u.handle || '').toLowerCase().includes(normalizedHandleQuery);
+        const shortIdMatch = (u.shortId || '').toLowerCase().includes(trimmedQuery);
+        const publicLabelMatch = getPublicIdentityLabel(u.handle, u.uid)
+          .toLowerCase()
+          .includes(trimmedQuery);
+        return handleMatch || shortIdMatch || publicLabelMatch;
+      });
     }
 
     // 2. Filtro por grupo (primário ou secundário)
@@ -193,7 +201,10 @@ export const useMembers = (): UseMembersResult => {
       });
     }
 
-    // 3. Ordenação
+    // 3. Ordenação por grupo e @handle (com fallback neutro)
+    const getSortKey = (u: UserProfile) =>
+      getPublicIdentityLabel(u.handle, u.uid).replace(/^@/, '');
+
     if (sortMode === 'group') {
       result.sort((a, b) => {
         const priorityA = a.primaryGroup?.priority ?? -1;
@@ -201,13 +212,10 @@ export const useMembers = (): UseMembersResult => {
         if (priorityB !== priorityA) {
           return priorityB - priorityA;
         }
-        return (a.displayName || '').localeCompare(b.displayName || '', 'pt-BR');
+        return getSortKey(a).localeCompare(getSortKey(b), 'pt-BR');
       });
     } else {
-      // sortMode === 'name'
-      result.sort((a, b) =>
-        (a.displayName || '').localeCompare(b.displayName || '', 'pt-BR')
-      );
+      result.sort((a, b) => getSortKey(a).localeCompare(getSortKey(b), 'pt-BR'));
     }
 
     return result;

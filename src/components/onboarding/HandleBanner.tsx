@@ -1,14 +1,15 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import AtSignIcon from 'lucide-react/dist/esm/icons/at-sign';
-import { UserProfile } from '../../types/profile';
+import { UserProfile, MAX_PERSONAL_HANDLE_CHANGES } from '../../types/profile';
+import { hasValidHandle } from '../../lib/handle';
 
 interface HandleBannerProps {
   profile: UserProfile;
 }
 
 export const HandleBanner: React.FC<HandleBannerProps> = ({ profile }) => {
-  if (profile.handle !== null) {
+  if (profile.isBanned === true || hasValidHandle(profile.handle)) {
     return null;
   }
 
@@ -19,14 +20,14 @@ export const HandleBanner: React.FC<HandleBannerProps> = ({ profile }) => {
           <AtSignIcon className="w-5 h-5" />
         </div>
         <p className="text-sm text-[var(--text-secondary)] leading-relaxed max-w-2xl">
-          Escolha o seu @nick com calma. Ele aparece na URL do seu perfil e ajuda
-          as pessoas a encontrarem você. Você poderá alterá-lo uma única vez;
-          depois disso, terá que abrir um ticket de suporte no site.
+          Escolha o seu @nick público com calma. Ele protege sua identidade pessoal e aparece
+          no seu perfil, no diretório de membros e no fórum. Após a definição inicial, você
+          poderá alterá-lo até {MAX_PERSONAL_HANDLE_CHANGES} vezes nas configurações da conta.
         </p>
       </div>
 
       <Link
-        to="/conta/perfil"
+        to="/configurar-perfil"
         className="shrink-0 px-4 py-2 rounded-lg bg-[var(--brand-primary)] hover:opacity-90 text-[var(--bg-default)] text-xs font-bold uppercase tracking-wider transition-opacity self-end sm:self-center"
       >
         Definir @nick

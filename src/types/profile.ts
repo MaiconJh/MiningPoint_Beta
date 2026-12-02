@@ -8,6 +8,10 @@ export type { Title, UserTitle };
 
 export type UserVisibility = 'public' | 'private';
 
+export type AuthInitStatus = 'loading' | 'error' | 'needsHandle' | 'ready';
+
+export const MAX_PERSONAL_HANDLE_CHANGES = 2;
+
 export interface UserAttributes {
   exploration: number;
   gathering: number;
@@ -21,13 +25,11 @@ export type AttributeKey = keyof UserAttributes;
 
 export interface UserProfile {
   uid: string;
-  displayName: string;
-  email: string;
   photoURL: string | null;
   bannerUrl: string | null;
   shortId: string;
   handle: string | null;
-  hasRedefinedHandle?: boolean;
+  handleChangeCount: number;
   primaryGroupId: string;
   secondaryGroupIds: string[];
   isStaff: boolean;
@@ -46,6 +48,20 @@ export interface UserProfile {
   bannedAt?: Timestamp | Date | string | null;
   bannedBy?: string | null;
   createdAt: Timestamp;
+}
+
+export interface PrivateUserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface UserHandleReservation {
+  uid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
 }
 
 export interface Badge extends CollectibleBase {

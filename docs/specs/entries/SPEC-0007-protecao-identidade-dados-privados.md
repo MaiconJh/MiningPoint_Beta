@@ -1,13 +1,13 @@
 ---
 id: SPEC-0007
 title: Proteção da identidade pessoal e separação de dados públicos e privados
-status: aprovado
+status: implementado
 created: 2026-12-02
 updated: 2026-12-02
 author: MaiconJh
 reviewer: MaiconJh
 approved_at: 2026-12-02
-implemented_at: null
+implemented_at: 2026-12-02
 commit: null
 superseded_by: null
 supersedes: null
@@ -115,16 +115,16 @@ Impedir a exposição pública de dados pessoais provenientes da conta Google (`
 
 ## Requisitos
 
-Progresso: `[0/11]`
+Progresso: `[11/11]`
 
-- [ ] **R-01** — Separação da arquitetura de dados entre `users/{uid}` (público), `privateUsers/{uid}` (privado) e `userHandles/{handle}` (reserva atômica de unicidade) e atualização do contrato tipado.
+- [x] **R-01** — Separação da arquitetura de dados entre `users/{uid}` (público), `privateUsers/{uid}` (privado) e `userHandles/{handle}` (reserva atômica de unicidade) e atualização do contrato tipado.
       **Critério:**
       - `users/{uid}` preserva os campos públicos e estruturais existentes (`uid`, `handle`, `shortId`, `photoURL`, `bannerUrl`, `bio`, `visibility`, `primaryGroupId`, `secondaryGroupIds`, `isStaff`, `effectivePermissions`, `featuredTitleId`, `featuredBadges`, `featuredBadgesMode`, `attributes`, `isBanned`, `bannedAt`, `bannedBy`, `createdAt`), substitui `hasRedefinedHandle` por `handleChangeCount` (`number`, padrão `0`) e não contém `displayName` nem `email`.
       - `privateUsers/{uid}` armazena os dados pessoais mínimos `displayName` (nome obtido inicialmente da conta Google, sujeito à edição administrativa) e `email` (e-mail da conta autenticada), utilizando exatamente o mesmo UID do documento público sem criar identificador alternativo nem alterar UIDs ou relacionamentos de publicações, comentários, grupos, conquistas e títulos.
       - `userHandles/{handle}` (chave = `handle` normalizado em minúsculas) armazena `{ uid: string, createdAt: timestamp, updatedAt: timestamp }` como índice único de reserva para garantir unicidade concorrente via transação no Firestore.
       - `src/types/profile.ts` e o módulo cliente `src/lib/privateProfile.ts` refletem essa separação de forma tipada (`UserProfile`, `PrivateUserProfile`, `UserHandleReservation`), mantendo todas as coleções novas em `camelCase` plural em inglês conforme `PROJECT_STANDARDS.md` §Firebase.
 
-- [ ] **R-02** — Regras de segurança independentes no Firestore (`firestore.rules`), plano seguro de rollout e atualização documental do schema (`firebase-blueprint.json`, `PROJECT_STANDARDS.md`).
+- [x] **R-02** — Regras de segurança independentes no Firestore (`firestore.rules`), plano seguro de rollout e atualização documental do schema (`firebase-blueprint.json`, `PROJECT_STANDARDS.md`).
       **Critério:**
       - A visibilidade pública de `users/{uid}` nunca concede acesso a `privateUsers/{uid}`.
       - `privateUsers/{uid}` permite leitura exclusivamente ao proprietário (`isOwner(userId)`) e a administradores com permissão `manageUsers` (`has('manageUsers')`); permite criação pelo proprietário não banido no provisionamento (com `uid` correspondente) e escrita/atualização/exclusão por `has('manageUsers')` (incluindo edição administrativa de `displayName`); acessos não autenticados, de terceiros e de administradores sem `manageUsers` são negados.
@@ -139,7 +139,7 @@ Progresso: `[0/11]`
       - A autorização administrativa permanece baseada em mecanismos confiáveis (`request.auth.token.email`, `effectivePermissions`, `isStaff`), sem utilizar `privateUsers` nem valores livres do cliente como fonte de privilégio.
       - `firebase-blueprint.json` e `PROJECT_STANDARDS.md` documentam `users/{uid}`, `privateUsers/{uid}`, `userHandles/{handle}` e o campo `handleChangeCount`.
 
-- [ ] **R-03** — Provisionamento idempotente e tratamento dos quatro cenários de inicialização em `src/context/AuthContext.tsx`.
+- [x] **R-03** — Provisionamento idempotente e tratamento dos quatro cenários de inicialização em `src/context/AuthContext.tsx`.
       **Critério:**
       - Integrado ao observador `onAuthStateChanged`, o provisionamento verifica de forma independente a existência de `users/{uid}` e `privateUsers/{uid}`, distinguindo explicitamente ausência de documento de falha de leitura.
       - Trata corretamente os quatro cenários:
@@ -150,7 +150,7 @@ Progresso: `[0/11]`
       - Remove explicitamente o fallback sintético em memória para `isOwner` no bloco `catch` de `AuthContext.tsx`: em caso de falha de leitura/provisionamento no Firestore, nenhum `UserProfile` sintético é fabricado; o contexto transita para estado de erro explícito.
       - É idempotente (novas tentativas não duplicam documentos, não sobrescrevem dados válidos e não causam perda de dados), utiliza transações/operações em lote quando apropriado sem substituir as regras do Firestore, e não sobrescreve continuamente os dados privados a cada acesso.
 
-- [ ] **R-04** — Estados de acesso, matriz de rotas, tratamento de falhas de inicialização e proteção contra acesso incompleto (`src/context/AuthContext.tsx`, `src/App.tsx`, `src/components/admin/RequireAdmin.tsx`, `src/components/forum/ForumView.tsx`, `src/components/forum/ThreadView.tsx`, `firestore.rules`).
+- [x] **R-04** — Estados de acesso, matriz de rotas, tratamento de falhas de inicialização e proteção contra acesso incompleto (`src/context/AuthContext.tsx`, `src/App.tsx`, `src/components/admin/RequireAdmin.tsx`, `src/components/forum/ForumView.tsx`, `src/components/forum/ThreadView.tsx`, `firestore.rules`).
       **Critério:**
       - `AuthContext` expõe explicitamente o estado de inicialização (`initStatus: 'loading' | 'error' | 'needsHandle' | 'ready'`) e ação `retryInitialization()`, garantindo que `App.tsx`, `RequireAdmin.tsx`, `ForumView.tsx`, `ThreadView.tsx` e `firestore.rules` cubram 100% do controle de acesso sem exigir alterações em `src/components/RequireAuth.tsx`, `src/pages/Login.tsx` nem `src/lib/forumPermissions.ts`.
       - Falhas de comunicação, leitura, gravação ou provisionamento nunca são interpretadas como ausência de cadastro ou ausência de `handle`; nessas situações, a sessão autenticada é preservada, o usuário recebe aviso claro em português de que a inicialização não foi concluída e dispõe de botões para tentar novamente (`retryInitialization`) e sair da conta (`signOut`), sem substituição de dados por valores presumidos.
@@ -160,7 +160,7 @@ Progresso: `[0/11]`
         - `needsHandle` (somente quando `profile.isBanned !== true` e `handle` é ausente/inválido): `/configurar-perfil` renderiza `ProfileSetup.tsx` (com ação de logout disponível); `/perfil`, `/conta/*`, `/entrar` e `/login` redirecionam para `/configurar-perfil`; rotas públicas de leitura permanecem acessíveis em modo somente leitura, com ações de escrita no fórum (`ForumView.tsx`, `ThreadView.tsx`) bloqueadas na UI (direcionando para `/configurar-perfil`) e negadas em `firestore.rules`; `/admin/*` permanece acessível a contas já autorizadas (`!isBanned && effectivePermissions.accessPanel` ou conta proprietária via `request.auth.token.email`) com aviso para definição de `@handle`, evitando bloqueio emergencial (*lockout*) de administradores.
         - `ready` (inclui usuários com `handle` válido e usuários banidos `isBanned === true`, que não ficam presos em `ProfileSetup`): navegação normal conforme permissões existentes; acesso direto a `/configurar-perfil` redireciona para `/perfil`.
 
-- [ ] **R-05** — Definição obrigatória de `@handle` para novos usuários e usuários existentes sem identificador válido (`src/pages/ProfileSetup.tsx`, `src/lib/handle.ts`, `src/lib/users.ts`, `src/App.tsx`, `src/components/onboarding/HandleBanner.tsx`).
+- [x] **R-05** — Definição obrigatória de `@handle` para novos usuários e usuários existentes sem identificador válido (`src/pages/ProfileSetup.tsx`, `src/lib/handle.ts`, `src/lib/users.ts`, `src/App.tsx`, `src/components/onboarding/HandleBanner.tsx`).
       **Critério:**
       - Após autenticação pelo Google e conclusão da inicialização, qualquer usuário não banido (novo ou pré-existente) sem `handle` válido é direcionado obrigatoriamente à rota `/configurar-perfil` (`ProfileSetup.tsx`) antes de utilizar normalmente a plataforma; usuários que já possuem `handle` válido mantêm seus identificadores e não passam por essa etapa.
       - Usuários com `isBanned === true` sem `handle` não são redirecionados nem retidos em `ProfileSetup.tsx`, evitando deadlock com `!isBannedUser` em `firestore.rules`; eles preservam acesso somente leitura conforme `PROJECT_STANDARDS.md` §Ban Semantics e mantêm opção de sair da conta (`signOut`) no `NavBar.tsx`.
@@ -169,7 +169,7 @@ Progresso: `[0/11]`
       - A definição inicial executa transação atômica (`runTransaction`) criando `userHandles/{handle}` com `{ uid }` e atualizando `users/{uid}` com `handle` e `handleChangeCount: 0` (sem incrementar o contador), sem modificar `privateUsers/{uid}`.
       - `HandleBanner.tsx` permanece montado apenas como salvaguarda defensiva para o próprio perfil quando `!profile.isBanned && !profile.handle`, com texto atualizado em português refletindo a política de até duas alterações pessoais e link apontando para `/configurar-perfil`.
 
-- [ ] **R-06** — Política de até duas alterações pessoais de `@handle`, controle transacional de concorrência e alteração administrativa (`src/lib/users.ts`, `src/components/account/HandleSettings.tsx`, `src/components/account/ConfirmHandleModal.tsx`, `src/hooks/useProfileDraft.ts`, `src/pages/admin/AdminUserDetail.tsx`).
+- [x] **R-06** — Política de até duas alterações pessoais de `@handle`, controle transacional de concorrência e alteração administrativa (`src/lib/users.ts`, `src/components/account/HandleSettings.tsx`, `src/components/account/ConfirmHandleModal.tsx`, `src/hooks/useProfileDraft.ts`, `src/pages/admin/AdminUserDetail.tsx`).
       **Critério:**
       - `handleChangeCount` substitui `hasRedefinedHandle` com semântica estrita: `0` (nenhuma alteração pessoal), `1` (uma alteração pessoal), `2` (limite pessoal atingido). O estado persiste no Firestore e não é reiniciado por logout, novo login ou troca de dispositivo.
       - Após a definição inicial, o usuário pode realizar exatamente duas alterações pessoais (validando formato, identificadores reservados e disponibilidade), ficando bloqueado após atingir `handleChangeCount === 2`, tanto na interface quanto nas regras do Firestore.
@@ -177,7 +177,7 @@ Progresso: `[0/11]`
       - Falhas de validação, indisponibilidade concorrente ou gravação exibem feedback adequado em português, preservam o `handle` vigente e não incrementam `handleChangeCount`.
       - Administradores com permissão `manageUsers` podem alterar o `handle` de qualquer usuário via `adminSetHandle(uid, newHandle)` independentemente de `handleChangeCount` (respeitando formato, reservados e troca atômica em `userHandles`), e também podem limpar o handle via `adminSetHandle(uid, null)` (liberando `userHandles/{oldHandle}` e definindo `handle: null`, sem alterar `handleChangeCount`, o que exige nova definição pelo usuário no próximo acesso).
 
-- [ ] **R-07** — Uso exclusivo de `@handle` como identidade pública nas interfaces públicas (perfis, membros e fórum).
+- [x] **R-07** — Uso exclusivo de `@handle` como identidade pública nas interfaces públicas (perfis, membros e fórum).
       **Critério:**
       - Cabeçalho de perfil (`ProfileHeader.tsx`), visualização de perfil (`ProfileView.tsx`), listagem e cards de membros (`MemberCard.tsx`, `useMembers.ts`), tópicos, comentários, participantes e denúncias do fórum (`ThreadListItem.tsx`, `ThreadView.tsx`, `ForumView.tsx`) identificam usuários exclusivamente no formato `@handle`.
       - `ThreadListItem.tsx` preserva integralmente o container `<article>`, as três zonas semânticas (`<header>`, conteúdo e `<footer>`), a hierarquia de bordas e a ausência de deslocamento de layout definidos na `SPEC-0005`.
@@ -186,7 +186,7 @@ Progresso: `[0/11]`
       - Em `src/lib/users.ts`, `listUsers` no modo público (`onlyPublic: true`) substitui `orderBy('displayName', 'asc')` por `orderBy('createdAt', 'desc')` (com índice composto `visibility ASC, createdAt DESC` documentado em `firebase-blueprint.json` e `PROJECT_STANDARDS.md`), evitando exclusão silenciosa de documentos sem `displayName`; buscas públicas operam exclusivamente sobre `handle` (normalizado em minúsculas, removendo `@` inicial) e `shortId`, e `useMembers.ts` ordena e filtra em memória por `handle` (com fallback neutro).
       - `photoURL` continua usando a URL fornecida pelo Firebase Authentication/Google e todos os registros existentes (tópicos, comentários, denúncias, grupos, conquistas e títulos) permanecem vinculados aos mesmos UIDs sem recriação.
 
-- [ ] **R-08** — Menu da conta, painel de edição pessoal e identificação administrativa desacoplados de dados pessoais no documento público (`src/components/NavBar.tsx`, `src/components/admin/RequireAdmin.tsx`, `src/components/account/ProfileEditPanel.tsx`, `src/lib/profile.ts`).
+- [x] **R-08** — Menu da conta, painel de edição pessoal e identificação administrativa desacoplados de dados pessoais no documento público (`src/components/NavBar.tsx`, `src/components/admin/RequireAdmin.tsx`, `src/components/account/ProfileEditPanel.tsx`, `src/lib/profile.ts`).
       **Critério:**
       - A interface privada da própria conta (menu de conta em `NavBar.tsx` e configurações pessoais) pode exibir informações pessoais carregadas de `privateUsers/{uid}`, respeitando permissões e sem jamais recuperar dados pessoais a partir de `users/{uid}` em caso de falha de leitura privada.
       - `NavBar.tsx` mantém a ação de sair da conta (`signOut`) acessível mesmo quando o usuário estiver em `needsHandle`, `error` ou banido.
@@ -194,7 +194,7 @@ Progresso: `[0/11]`
       - Nenhuma funcionalidade de edição de `displayName` é exposta a usuários comuns.
       - Os mecanismos que reconhecem a conta proprietária/administrativa deixam de depender de `profile.email` em `users/{uid}`, baseando-se no Firebase Authentication confiável (`user.email` / `request.auth.token.email`) e nas permissões derivadas (`isStaff`, `effectivePermissions`).
 
-- [ ] **R-09** — Adaptação do painel administrativo, controle de menor privilégio, busca privada e edição administrativa de `displayName` (`src/pages/admin/AdminUsers.tsx`, `src/pages/admin/AdminUserDetail.tsx`, `src/components/admin/UserSearch.tsx`, `src/pages/admin/AdminBadgeDetail.tsx`, `src/pages/admin/AdminTitleDetail.tsx`, `src/hooks/useAdminUserDraft.ts`, `src/lib/users.ts`, `src/lib/badges.ts`, `src/lib/titles.ts`, `src/lib/collectibleLinks.ts`).
+- [x] **R-09** — Adaptação do painel administrativo, controle de menor privilégio, busca privada e edição administrativa de `displayName` (`src/pages/admin/AdminUsers.tsx`, `src/pages/admin/AdminUserDetail.tsx`, `src/components/admin/UserSearch.tsx`, `src/pages/admin/AdminBadgeDetail.tsx`, `src/pages/admin/AdminTitleDetail.tsx`, `src/hooks/useAdminUserDraft.ts`, `src/lib/users.ts`, `src/lib/badges.ts`, `src/lib/titles.ts`, `src/lib/collectibleLinks.ts`).
       **Critério:**
       - **Separação de privilégio (`manageUsers` vs `manageBadges`):**
         - `AdminUsers.tsx`, `AdminUserDetail.tsx` e `useAdminUserDraft.ts` (que operam sob `manageUsers`) leem, buscam e editam dados pessoais em `privateUsers/{uid}` associados a `users/{uid}` pelo UID.
@@ -205,7 +205,7 @@ Progresso: `[0/11]`
       - Estados vazios/ausentes no painel admin são exibidos em português claro (ex.: `"Dados privados não encontrados"` quando `privateUsers/{uid}` estiver ausente; `"Nenhum usuário encontrado para a busca informada."` quando a busca não retornar resultados), sem recorrer a `users/{uid}`.
       - A exclusão administrativa de conta (`deleteUser`) remove `users/{uid}`, `privateUsers/{uid}`, `userHandles/{handle}` (quando existir) e os `userCollectibles` associados.
 
-- [ ] **R-10** — Migração controlada, idempotente e rastreável dos usuários existentes (`src/lib/privateProfile.ts`, `src/lib/users.ts`, `src/pages/admin/AdminConfig.tsx`).
+- [x] **R-10** — Migração controlada, idempotente e rastreável dos usuários existentes (`src/lib/privateProfile.ts`, `src/lib/users.ts`, `src/pages/admin/AdminConfig.tsx`).
       **Critério:**
       - Disparada manualmente por administrador com permissão `manageUsers` na página `/admin/configuracao` (`src/pages/admin/AdminConfig.tsx`, seguindo o padrão existente de `backfillShortIds` e `backfillPrimaryGroupId` com barra de progresso e relatório final copiável/rastreável), abrangendo todos os registros existentes sem depender exclusivamente do próximo acesso individual.
       - Executa a sequência controlada: (1) inventariar documentos em `users` e `privateUsers`; (2) identificar registros com `displayName`/`email` legados ou `hasRedefinedHandle`; (3) verificar existência de `privateUsers/{uid}` e `userHandles/{handle}`; (4) transferir `displayName` e `email` para `privateUsers/{uid}`, fazer backfill de `userHandles/{handle}` para usuários com `handle` válido sem colisão e converter `hasRedefinedHandle` legado segundo a regra explícita: `hasRedefinedHandle === true` → `handleChangeCount: 1`, `hasRedefinedHandle === false` ou ausente → `handleChangeCount: 0`, removendo o campo obsoleto `hasRedefinedHandle` via `deleteField()`; (5) validar integridade da cópia privada; (6) remover `displayName` e `email` de `users/{uid}` via `deleteField()` somente após confirmação da transferência; e (7) produzir relatório rastreável exibido em `AdminConfig.tsx` (com totais por categoria, conflitos, ausências e opção de cópia em JSON/texto para auditoria).
@@ -219,7 +219,7 @@ Progresso: `[0/11]`
       - Trata colisões de `handle` durante o backfill de `userHandles/{handle}` registrando conflito sem sobrescrever titularidade existente.
       - Não sobrescreve automaticamente dados persistidos com valores atuais do Google, preserva UIDs, relacionamentos e `@handle`s válidos existentes, direciona usuários não banidos sem `handle` válido à definição obrigatória no próximo acesso e é repetível/idempotente sem duplicação ou perda de dados.
 
-- [ ] **R-11** — Cobertura de testes funcionais, de segurança, de regras e conformidade de build/lint (`package.json` intocado).
+- [x] **R-11** — Cobertura de testes funcionais, de segurança, de regras e conformidade de build/lint (`package.json` intocado).
       **Critério:**
       - As 5 novas suítes adicionadas em `files:` e as 9 suítes existentes atualizadas cobrem via Vitest (`npm test`, sem exigir adição de emulador ou `@firebase/rules-unit-testing` em `package.json`):
         - `src/lib/__tests__/firestoreRules.test.ts`: verificação estática e estrutural de `firestore.rules` validando isolamento de `privateUsers/{uid}` (exclusivo a `isOwner` e `has('manageUsers')`), regras de `userHandles/{handle}`, bloqueio de introdução/edição/existência de `email`/`displayName` em `users/{uid}`, invariantes de `handleChangeCount` (0→1→2 e bloqueio da 3ª troca/reset), proteção `!isBannedUser` e exigência de `handle` válido nas escritas do fórum.
@@ -263,7 +263,118 @@ Progresso: `[0/11]`
 > corrigir, gere um novo relatório no AI Studio e substitua o bloco.
 
 <!-- BEGIN AI STUDIO REPORT -->
-<!-- Cole o bloco "## Testes da Spec — SPEC-0007 — Proteção da identidade pessoal e separação de dados públicos e privados" abaixo -->
+## Testes da Spec — SPEC-0007 — Proteção da identidade pessoal e separação de dados públicos e privados
+
+### T-01 — Contrato tipado e separação de coleções (users, privateUsers, userHandles)
+
+- **Requisito:** R-01
+- **Tipo:** lint
+- **Executado:** sim
+- **Comando:** `npm run check`
+- **Resultado:** passou
+- **Evidência:** `eslint .` com 0 erros e `tsc --noEmit` com 0 erros após remoção de `displayName`/`email`/`hasRedefinedHandle` de `UserProfile` e introdução de `PrivateUserProfile`, `UserHandleReservation` e `handleChangeCount` em `src/types/profile.ts` e `src/lib/privateProfile.ts`.
+- **Observações:** Verificado também via `grep` que nenhuma referência a `profile.displayName` ou `profile.email` restou em `src/`.
+
+### T-02 — Regras de segurança no Firestore e publicação da Etapa 3 (endurecimento final)
+
+- **Requisito:** R-02
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** 7/7 testes passando em `src/lib/__tests__/firestoreRules.test.ts` após endurecimento final da Etapa 3 (`hasNoPersonalFieldsInUsers()` exigindo `!('email' in request.resource.data) && !('displayName' in request.resource.data)` em toda criação e atualização de `users/{userId}`, e remoção dos campos legados de `onlyTouchesProfileFields()`). Regras finais publicadas via `fax.DeployRules` sem erros.
+- **Observações:** `firebase-blueprint.json` e `PROJECT_STANDARDS.md` sincronizados com o novo schema e índice composto `visibility ASC, createdAt DESC`.
+
+### T-03 — Provisionamento idempotente nos cenários A/B/C/D e remoção de fallback sintético de owner
+
+- **Requisito:** R-03
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** 6/6 testes passando em `src/context/__tests__/AuthContext.test.tsx` cobrindo Cenários A, B, C e D, idempotência de `refreshProfile`, usuário banido sem handle, falha do Firestore para conta proprietária sem fabricação de `UserProfile` sintético e recuperação via `retryInitialization()`.
+
+### T-04 — Matriz de estados de inicialização e guarda de rotas em AppRoutes
+
+- **Requisito:** R-04
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** 6/6 testes passando em `src/pages/__tests__/ProfileSetup.test.tsx` cobrindo `loading`, `error` (com botões de retry e logout), redirecionamento de `/perfil`, `/conta/perfil`, `/entrar` e `/login` em `needsHandle`, e liberação de usuários em `ready` (inclusive banidos) fora de `/configurar-perfil`.
+
+### T-05 — Definição obrigatória de @handle em ProfileSetup e salvaguarda para banidos
+
+- **Requisito:** R-05
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** Validação em tempo real de formato/reservados, envio via `setInitialHandle`, exibição de erro em conflito, botão de sair da conta (`signOutUser`) e não retenção de banidos validados em `src/pages/__tests__/ProfileSetup.test.tsx` (6/6) e `src/lib/__tests__/handlePolicy.test.ts` (8/8).
+
+### T-06 — Política de 2 alterações pessoais, concorrência transacional e gestão administrativa de @handle
+
+- **Requisito:** R-06
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** 8/8 testes passando em `src/lib/__tests__/handlePolicy.test.ts`: definição inicial mantendo `handleChangeCount: 0`, 1ª e 2ª trocas (`0->1->2`), bloqueio da 3ª troca, proteção concorrente TOCTOU em `runTransaction` sobre `userHandles/{handle}` sem consumo de cota, `adminSetHandle(uid, handle)` e `adminSetHandle(uid, null)` sem alterar `handleChangeCount`, e clamp em `adminSetHandleChangeCount`.
+
+### T-07 — Identidade pública exclusiva via @handle em perfis, membros e fórum
+
+- **Requisito:** R-07
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** Suítes atualizadas passando: `MemberCard.test.tsx` (5/5), `MemberList.test.tsx` (4/4), `useMembers.test.ts` (8/8), `ProfileHeader.test.tsx` (1/1), `ProfileSidebar.test.tsx` (1/1) e `handlePolicy.test.ts` (helpers `getPublicIdentityLabel`, `getPublicAvatarInitial`, `getPublicAvatarAlt`).
+
+### T-08 — Menu da conta, painel de edição pessoal e identificação administrativa desacoplados
+
+- **Requisito:** R-08
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** `ProfileEditPanel.test.tsx` (6/6) e `useProfileDraft.test.ts` (4/4) passando com o novo contrato público sem `displayName`/`email`, além de `npm run check` confirmando tipagem limpa em `NavBar.tsx`, `RequireAdmin.tsx`, `ProfileEditPanel.tsx` e `src/lib/profile.ts`.
+
+### T-09 — Painel administrativo com separação manageUsers/manageBadges e busca privada
+
+- **Requisito:** R-09
+- **Tipo:** build
+- **Executado:** sim
+- **Comando:** `npm run check`
+- **Resultado:** passou
+- **Evidência:** Compilação TypeScript (`tsc --noEmit`), `eslint .` e build de produção (`compile_applet`) concluídos com 0 erros após adaptação de `AdminUsers.tsx`, `AdminUserDetail.tsx`, `UserSearch.tsx`, `AdminBadgeDetail.tsx`, `AdminTitleDetail.tsx`, `useAdminUserDraft.ts`, `users.ts`, `badges.ts`, `titles.ts` e `collectibleLinks.ts`.
+
+### T-10 — Migração controlada, idempotente e rastreável de usuários existentes
+
+- **Requisito:** R-10
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** 4/4 testes passando em `src/lib/__tests__/privateProfile.test.ts` cobrindo transferência para `privateUsers`, verificação de integridade pré-remoção, conversão `hasRedefinedHandle` → `handleChangeCount` com `deleteField()`, backfill de `userHandles`, tratamento das 6 situações de inconsistência e colisão de handle sem sobrescrita, e idempotência em execução repetida.
+
+### T-11 — Suíte completa de testes, verificação de lint/typecheck e build
+
+- **Requisito:** R-11
+- **Tipo:** unit
+- **Executado:** sim
+- **Comando:** `npm test -- --run`
+- **Resultado:** passou
+- **Evidência:** 27/27 arquivos de teste e 186/186 testes passando no Vitest; `npm run check` com 0 erros (apenas 2 warnings pré-existentes em arquivos fora de escopo); build de produção (`compile_applet`) bem-sucedido; `package.json` mantido intocado.
+
+### T-12 — Auditoria do relatório da Etapa 2 e checklist pós-Etapa 3 no ambiente Firebase real
+
+- **Requisito:** R-02
+- **Tipo:** manual
+- **Executado:** parcial
+- **Comando:** `—`
+- **Resultado:** parcial
+- **Evidência:** Portão Etapa 2 → Etapa 3 auditado em `2026-12-02T22:33:58.134Z` via relatório JSON de `/admin/configuracao` (`totalPublicUsers: 2`, `totalPrivateUsers: 2`, `alreadyCleanCount: 2`, `migratedCount: 0`, `conflictsCount: 0`, `missingPersonalDataCount: 0`, `incompletePrivateCount: 0`, `orphanPrivateCount: 0`, `handleCollisionsCount: 0`, `errorsCount: 0`, `issues: []`). Endurecimento final da Etapa 3 aplicado em `firestore.rules` e publicado via `fax.DeployRules`.
+- **Observações:** Resta apenas a verificação manual pós-Etapa 3 em runtime (login, edição de perfil e rejeição de gravações inválidas no ambiente Firebase real).
 <!-- END AI STUDIO REPORT -->
 
 ## Histórico de revisões
@@ -275,3 +386,4 @@ Progresso: `[0/11]`
 | 2026-12-02 | miningpoint-spec-fixer | 2ª passagem sobre `docs/specs/reviews/SPEC-0007-review.md` (`COM RESSALVAS`): adicionado checklist manual de validação em runtime entre as Etapas 1, 2 e 3 do rollout em `R-02`/`R-11` (`E-01`), registrada ordem de execução por camadas (`B-01`) e consolidadas as decisões de fallback pendentes de confirmação do autor (`B-01`, `E-01`); status mantido em `rascunho` |
 | 2026-12-02 | miningpoint-spec-fixer | Decisões de fallback confirmadas pelo autor (`hasRedefinedHandle === true → handleChangeCount: 1`, entrega unificada em 49 arquivos por camadas e preservação de `RequireAuth.tsx`, `Login.tsx`, `forumPermissions.ts` e `package.json` fora de `files:`); status transitado de `rascunho` para `em-leitura` |
 | 2026-12-02 | MaiconJh | Aprovação formal após 3ª passagem de `miningpoint-spec-reviewer` (veredito `APROVADO`, 0 achados); status transitado de `em-leitura` para `aprovado` |
+| 2026-12-02 | spec-implementation | Conclusão da implementação (`status: implementado`), auditoria do relatório da Etapa 2 (0 conflitos/0 pendências) e aplicação/publicação do endurecimento final da Etapa 3 em `firestore.rules` |
