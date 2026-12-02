@@ -1,12 +1,12 @@
 ---
 id: SPEC-0007
 title: Proteção da identidade pessoal e separação de dados públicos e privados
-status: em-leitura
+status: aprovado
 created: 2026-12-02
 updated: 2026-12-02
 author: MaiconJh
-reviewer: null
-approved_at: null
+reviewer: MaiconJh
+approved_at: 2026-12-02
 implemented_at: null
 commit: null
 superseded_by: null
@@ -274,3 +274,4 @@ Progresso: `[0/11]`
 | 2026-12-02 | miningpoint-spec-fixer | Correções aplicadas com base no parecer `docs/specs/reviews/SPEC-0007-review.md` (renomeação para `privateUsers`, coleção `userHandles`, separação `manageUsers`/`manageBadges`, fechamento de `files:` para 49 arquivos, desbloqueio de usuário banido, matriz de rotas, plano de rollout em 3 etapas, mapeamento de migração e consolidação de casos de borda); status mantido em `rascunho` aguardando confirmação |
 | 2026-12-02 | miningpoint-spec-fixer | 2ª passagem sobre `docs/specs/reviews/SPEC-0007-review.md` (`COM RESSALVAS`): adicionado checklist manual de validação em runtime entre as Etapas 1, 2 e 3 do rollout em `R-02`/`R-11` (`E-01`), registrada ordem de execução por camadas (`B-01`) e consolidadas as decisões de fallback pendentes de confirmação do autor (`B-01`, `E-01`); status mantido em `rascunho` |
 | 2026-12-02 | miningpoint-spec-fixer | Decisões de fallback confirmadas pelo autor (`hasRedefinedHandle === true → handleChangeCount: 1`, entrega unificada em 49 arquivos por camadas e preservação de `RequireAuth.tsx`, `Login.tsx`, `forumPermissions.ts` e `package.json` fora de `files:`); status transitado de `rascunho` para `em-leitura` |
+| 2026-12-02 | MaiconJh | Aprovação formal após 3ª passagem de `miningpoint-spec-reviewer` (veredito `APROVADO`, 0 achados); status transitado de `em-leitura` para `aprovado` |
