@@ -67,7 +67,8 @@ Hosting and deploy are decided separately.
 
 Firebase Storage:
   Dedicated client module (`src/lib/storage.ts`) for profile assets (avatars
-  and banners). Covers upload, compression, deletion, and friendly error mapping.
+  and banners). Covers MIME/size validation (5 MB), bucket check, timeouts,
+  upload, deletion, and friendly error mapping in Portuguese.
 
 Firestore collections are lowercase plural English (or camelCase for compound
 names): users, groups, badges, userCollectibles, icons, titles, rarities,
@@ -176,6 +177,11 @@ icons/{iconId}
   viewBox: string                 // "0 0 24 24"
   createdAt: timestamp
   createdBy: string
+
+  // Divergência atual no código: a coleção `icons` também armazena o documento
+  // de configuração `icons/settings` (`kind: 'global-forum-icon'`, via
+  // `src/lib/icons.ts` e `src/hooks/useGlobalForumIcon.ts`), que possui schema
+  // distinto dos documentos de ícone SVG e precisa ser filtrado em `listCustomIcons()`.
 
 titles/{titleId}
   name: string                    // "Pioneiro", "Filho da Profundeza"
@@ -314,10 +320,12 @@ forumReports/{reportId}
   forumId: string
   kind: 'thread' | 'comment'
   itemId: string
+  targetId: string
+  threadId: string | null
   reporterId: string
   reason: string
   targetSnapshot: {               // preserved at report creation time for moderator audit
-    title: string | null          // thread title (or parent thread title for comments)
+    title: string                 // thread title (or parent thread title for comments)
     body: string                  // original reported text
     authorId: string              // original author UID
   } | null
@@ -337,6 +345,11 @@ Migration:
 Derivation rules:
   isStaff = user's groups.some(g => g.isStaff === true)
   effectivePermissions = OR of every permissions.admin.* across all user groups
+  // Divergência atual no código: existe um bypass hardcoded para o e-mail do
+  // proprietário em `firestore.rules` (`has`, `isStaffUser`),
+  // `src/context/AuthContext.tsx`, `src/lib/profile.ts`, `src/components/NavBar.tsx`
+  // e `src/components/admin/RequireAdmin.tsx`, concedendo privilégios
+  // administrativos independentemente da derivação de grupos.
 
 ## Ban Semantics & Security Rules
 
@@ -344,9 +357,12 @@ Derivation rules:
 - A banned user cannot write anywhere in Firestore (enforced by `!isBannedUser(uid)` on all write rules, including forum threads, comments, revisions, reactions, and reports).
 - A banned admin cannot access the `/admin` control panel.
 - On profile self-update, users can only modify profile fields (`displayName`, `photoURL`, `bannerUrl`, `handle`, `hasRedefinedHandle`, `bio`, `featuredTitleId`, `visibility`, `featuredBadges`, `featuredBadgesMode`); updating groups, permissions, staff flag, attributes or ban status requires `manageUsers`.
-- Forum administration (`forums/{forumId}`) requires `hasAdminPerm('manageForum')`. Forum moderation and staff overrides accept `hasAdminPerm('manageForum')` or `isStaffUser(uid)` (`isStaff == true`).
+  - **Divergência atual no código:** `firestore.rules` (`onlyTouchesProfileFields`, linhas 50–57) usa uma lista negativa (denylist) de 8 campos privilegiados em vez de uma lista positiva (allowlist) restrita aos 10 campos de perfil acima, deixando campos estruturais (`uid`, `email`, `shortId`, `createdAt`) sem bloqueio explícito em autoedição.
+- Forum administration (`forums/{forumId}`) requires `has('manageForum')`. Forum moderation and staff overrides accept `has('manageForum')` or `isStaffUser()` (`isStaff == true`).
+  - **Divergência atual no código:** em `firestore.rules`, `isStaffUser()` é aceito apenas em `threads/{threadId}/revisions`; as regras de `threads`, `comments` e `forumReports` aceitam somente `has('manageForum')`. Além disso, `src/lib/forumReactions.ts` atualiza `reactionCounts` diretamente em `threads`/`comments`, mas `firestore.rules` restringe `update` desses documentos ao autor ou a `has('manageForum')`.
 - Thread revision history (`threads/{threadId}/revisions/{revisionId}`) is strictly append-only (`allow update, delete: if false`).
 - Deleting an account in the admin panel removes the user document from `users/{uid}` and all associated `userCollectibles` docs. (Firebase Auth account deletion requires Admin SDK/Cloud Functions, which is beyond client scope).
+- **Divergência atual no código (privacidade de `users/{uid}`):** `firestore.rules` (`match /users/{userId}`) ainda permite leitura pública do documento completo de `users/{uid}` (incluindo `email`) quando `visibility == 'public'` ou ausente. A separação entre dados públicos e privados está aprovada em `SPEC-0007`, pendente de implementação.
 
 ## Badges & Icons
 
@@ -393,6 +409,7 @@ collectibleLinks:
   - Unified module (`src/lib/collectibleLinks.ts`) managing badges and titles under `userCollectibles/{userId}_{kind}_{itemId}`.
   - Grants persist `userId`, `kind`, `itemId`, `awardedAt`, and `awardedBy`.
   - Revocations delete the link and automatically clear showcase references (`featuredBadges` or `featuredTitleId`).
+  - **Divergência atual no código:** as coleções legadas `userBadges` e `userTitles` ainda possuem regras ativas em `firestore.rules` (linhas 86–89 e 103–106), e `src/types/profile.ts` ainda expõe o tipo legado `UserBadge` para compatibilidade.
 
 ## Chip system
 
@@ -411,13 +428,13 @@ collectibleLinks:
 
 Configurable forums & permissions (`SPEC-0002`, `src/lib/forums.ts`, `src/lib/forumPermissions.ts`):
   - Forums are created, reordered, activated/deactivated, and configured in `/admin/forum` by staff with `manageForum`.
-  - Route validation prevents collisions with reserved system paths (`/`, `/sobre`, `/eventos`, `/membros`, `/forum`, `/loja`, `/entrar`, `/perfil`, `/conta`, `/admin`).
+  - Route validation prevents collisions with reserved system paths (`/sobre`, `/eventos`, `/membros`, `/forum`, `/forum/novo`, `/loja`, `/entrar`, `/login`, `/perfil`, `/conta`, `/admin` e seus slugs equivalentes).
   - Permissions (`view`, `createThread`, `comment`, `moderate.{pin,lock,move,remove}`) use `PermissionRule` (`anyone`, `authenticated`, `groups`, `staff`, `admin`) and default to `mode: 'staff'` when unspecified.
 
 Markdown & Typography (`SPEC-0003`, `src/components/forum/MarkdownBody.tsx`, `src/index.css`):
   - Thread bodies and comments render via `<MarkdownBody>` (`react-markdown` + `remark-gfm` + `@tailwindcss/typography`).
   - Supports full multi-block prose and `compact` inline mode for card excerpts (`line-clamp-2`).
-  - Forum typographic scale: `.forum-meta` (12px), `.forum-body` (15px), `.forum-title` (18px), `.forum-page` (26px), `.forum-num` (`tabular-nums`).
+  - Forum typographic scale: `.forum-meta` (12px), `.forum-body` (14px / `0.875rem`), `.forum-title` (18px), `.forum-page` (28px / `1.75rem`), `.forum-num` (`tabular-nums`).
   - Micro-interactions: `.forum-card-transition`, `.forum-icon-hover`, and `.forum-screen-fade` (ending in `transform: none` so fixed descendants are never trapped in a containing block).
 
 Layered Thread Card (`SPEC-0005`, `src/components/forum/ThreadListItem.tsx`):
@@ -430,7 +447,7 @@ Thread View, Modal Editing & Revisions (`SPEC-0003`, `SPEC-0004`, `src/component
   - Supports `flat`, `quoted`, and `nested` (up to depth 3 with `.isNested` vertical guide line) comment structures.
   - Removed comments (`isRemoved === true`) render a compact accessible tombstone (`aria-label="Comentário removido"`) without body text, quotes, or reaction bars.
   - Author edit window is 2 hours (`AUTHOR_EDIT_WINDOW_MS`) on unlocked threads; staff with moderation permissions can edit at any time.
-  - Editing opens a fixed modal (`role="dialog"`, `aria-modal="true"`) with dirty-state confirmation, mandatory `editReason`, append-only revision creation in `threads/{threadId}/revisions`, and staff rollback (`revertThreadToRevision`).
+  - Editing opens a fixed modal (`role="dialog"`, `aria-modal="true"`) with dirty-state confirmation, mandatory `editReason`, append-only revision creation in `threads/{threadId}/revisions`, and staff rollback (`restoreThreadRevision`).
 
 Reports & Moderation (`src/lib/forumReports.ts`, `src/components/forum/ForumView.tsx`):
   - Creating a report captures a `targetSnapshot` (`title`, `body`, `authorId`) so moderators can inspect the exact reported text even if the target is later edited, deleted by the author, or removed by a moderator.
@@ -445,15 +462,18 @@ Modals, Toasts & Scroll Hygiene (`src/components/Layout.tsx`, `src/context/Toast
 
 - `/` — Home page with hero, community pillars, and live community counters.
 - `/sobre` — Institutional page with volatile materials lore, quick summary aside, community pillars, and CTAs (`/entrar`, `/membros`).
+- `/eventos` — Events route (minimal shell page, content pending).
 - `/membros` — Member directory with search, group/badge filters, and sorting.
 - `/forum` — Forum index grouping active visible forums; `/forum/:forumSlug` for forum view; `/forum/:forumSlug/:threadId` for thread view.
+- `/loja` — Shop route (minimal shell page, content pending).
+- `/entrar` and `/login` — Google authentication page.
 - `/perfil` — Authenticated own profile view with 4 tabs: Feed, Sobre, Qualidades, Histórico.
 - `/perfil/:slug` — Public profile view resolving transparently by user UID, `@nick` handle, or `shortId`.
 - `/conta` — Account management panel with 240px sub-nav, redirects to `/conta/visao-geral`.
   - `/conta/visao-geral` — Overview info: Grupo, Cargo, Membro desde, Insígnias count.
   - `/conta/perfil` — Self-editing profile info: Identificador `@nick` (`SPEC-0001`, at top of panel), Imagens (Avatar & Banner), Bio, Título em destaque, Visibilidade, Insígnias em destaque (`manual` or `auto`).
   - `/conta/preferencias` — Preferences: Theme selector (Claro / Escuro).
-- `/admin` — Staff control panel (`/admin`, `/admin/usuarios`, `/admin/grupos`, `/admin/insignias`, `/admin/titulos`, `/admin/icones`, `/admin/raridades`, `/admin/categorias`, `/admin/origens`, `/admin/colecoes`, `/admin/forum`).
+- `/admin` — Staff control panel (redirects to `/admin/visao-geral`): `/admin/visao-geral` (shell), `/admin/usuarios`, `/admin/usuarios/:uid`, `/admin/grupos`, `/admin/insignias`, `/admin/insignias/:badgeId`, `/admin/titulos`, `/admin/titulos/:titleId`, `/admin/icones`, `/admin/raridades`, `/admin/categorias`, `/admin/origens`, `/admin/colecoes`, `/admin/forum`, `/admin/conteudo` (shell), `/admin/logs` (shell), `/admin/configuracao`.
 - Navbar Dropdown: Clicking/activating avatar when authenticated opens menu with Meu Perfil (`/perfil`), Configurações (`/conta`), Painel Administrativo (`/admin`, when authorized), and Sair.
 - Admin Access & Gear Icon: Displayed next to avatar button when `!profile.isBanned` and user has `effectivePermissions.accessPanel === true` (or `isStaff === true` / `primaryGroupId === 'admin'`), linking to `/admin`.
 
@@ -480,3 +500,11 @@ Light:
   Border     #DEE0E2 (subtle)   #EFF0F0 (hairline)   #9DA4AF (strong)  #177CE8 (focus)
   Brand      #177CE8 (primary)  #0F80B3 (hover)      #108A80 (secondary)  #A9762D (community)
   Feedback   #16A34A (success)  #D97706 (warning)    #DC2626 (error)      #2563EB (info)
+
+// Divergência atual no código (`src/index.css`):
+// - No tema claro (`[data-theme="light"]`), o código usa `--border-strong: #C2C6CC`
+//   e `--border-focus: #BED3E9` (em vez de `#9DA4AF` e `#177CE8`).
+// - Existe a variável `--sombra-1` nomeada em português (contrariando §Language).
+// - `src/index.css` declara ainda tokens auxiliares (`--bg-overlay`, `--text-inverse`,
+//   `--text-on-primary`, `--nav-offset`, `--nav-h`) e usa os nomes `--bg-default` /
+//   `--bg-surface` / `--bg-surface-elevated` e `--border-default` / `--border-subtle`.

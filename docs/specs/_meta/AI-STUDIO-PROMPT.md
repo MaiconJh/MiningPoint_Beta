@@ -11,7 +11,7 @@ O relatório é escrito entre os marcadores:
 ```
 
 Nada fora desses marcadores é considerado relatório. A skill de auditoria
-(`miningpoint-spec-verifier`) lê apenas o que está entre eles.
+(`spec-verifier`) lê apenas o que está entre eles.
 
 ---
 
@@ -78,8 +78,8 @@ Ao terminar a implementação, troque `status` no frontmatter para
 - O prompt é **colado antes** do corpo da spec. O agente lê a spec, implementa
 e devolve o relatório dentro dela.
 - O campo `**Resultado:**` é o único que o auditor promove ou não. Valores
-aceitos e o que significam estão na skill `miningpoint-spec-verifier`,
-seção 3.4.
+aceitos e o que significam estão definidos em
+`.agents/skills/_shared/evidence-contract.md` (consumido por `spec-verifier`).
 - Se o agente do AI Studio não tiver como rodar testes no ambiente dele,
 todos os blocos sairão com `**Executado:** não`. Isso é o comportamento
 correto — melhor um relatório honesto do que um `passou` fabricado.

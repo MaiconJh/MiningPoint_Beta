@@ -6,17 +6,20 @@ que a implementou.
 
 ## Estrutura
 
-`
+```text
 docs/specs/
 ├── INDEX.md               ← registro central (único arquivo na raiz)
 ├── entries/               ← as specs, uma por arquivo
 │   └── SPEC-NNNN-slug.md
-├── audits/                ← relatórios da skill de verificação
+├── reviews/               ← pareceres pré-implementação (`spec-reviewer`)
+│   └── SPEC-NNNN-review.md
+├── audits/                ← relatórios de auditoria pós-implementação (`spec-verifier`)
 │   └── SPEC-NNNN-YYYY-MM-DD.md
 └── _meta/                 ← infraestrutura do fluxo (não é spec)
     ├── README.md          ← este arquivo (o manual)
-    └── _TEMPLATE.md       ← template vazio para novas specs
-`
+    ├── _TEMPLATE.md       ← template vazio para novas specs
+    └── AI-STUDIO-PROMPT.md ← prompt auxiliar para captura do bloco T-NN
+```
 
 ## Estados
 
@@ -78,13 +81,13 @@ objetivo, requisitos, restrições e fora de escopo permanece congelado.
 
 ## Como auditar
 
-A skill `MiningPoint-Spec-Verifier` lê o frontmatter para localizar a spec,
-os arquivos declarados e o commit-alvo. Também lê a seção `## Testes` como
-**relatório de resultados**: o que o AI Studio observou na execução, sem
-promover a `PASSOU` — a skill distingue `RELATADO` de `PASSOU` conforme o
-estado `3.4`. Relatórios são gravados em `audits/SPEC-NNNN-YYYY-MM-DD.md`,
-e o frontmatter da spec recebe o campo `last_audit` apontando para o
-relatório mais recente.
+A skill `spec-verifier` lê o frontmatter para localizar a spec, os arquivos
+declarados e o commit-alvo. Também lê a seção `## Testes` como **evidência
+relatada**, sem promover `passou` a `PASSOU` — a separação entre `RELATADO` e
+`PASSOU` segue o contrato compartilhado em
+`.agents/skills/_shared/evidence-contract.md`. Relatórios são gravados em
+`audits/SPEC-NNNN-YYYY-MM-DD.md`, e o frontmatter da spec recebe o campo
+`last_audit` apontando para o relatório mais recente.
 
 ## Convenções
 

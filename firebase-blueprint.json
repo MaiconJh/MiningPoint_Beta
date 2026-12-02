@@ -8,6 +8,7 @@
         "name": { "type": "string" },
         "description": { "type": "string" },
         "color": { "type": "string" },
+        "chipStyle": { "type": "object" },
         "priority": { "type": "number" },
         "isStaff": { "type": "boolean" },
         "isDefault": { "type": "boolean" },
@@ -47,8 +48,11 @@
         "uid": { "type": "string" },
         "displayName": { "type": "string" },
         "email": { "type": "string", "format": "email" },
-        "photoURL": { "type": "string" },
-        "bannerUrl": { "type": "string" },
+        "photoURL": { "type": ["string", "null"] },
+        "bannerUrl": { "type": ["string", "null"] },
+        "shortId": { "type": "string" },
+        "handle": { "type": ["string", "null"] },
+        "hasRedefinedHandle": { "type": "boolean" },
         "primaryGroupId": { "type": "string" },
         "secondaryGroupIds": { "type": "array", "items": { "type": "string" } },
         "isStaff": { "type": "boolean" },
@@ -65,9 +69,10 @@
           }
         },
         "bio": { "type": "string" },
-        "title": { "type": "string" },
+        "featuredTitleId": { "type": ["string", "null"] },
         "visibility": { "type": "string", "enum": ["public", "private"] },
         "featuredBadges": { "type": "array", "items": { "type": "string" } },
+        "featuredBadgesMode": { "type": "string", "enum": ["manual", "auto"] },
         "attributes": {
           "type": "object",
           "properties": {
@@ -80,6 +85,9 @@
           },
           "required": ["exploration", "gathering", "knowledge", "community", "endurance", "economy"]
         },
+        "isBanned": { "type": "boolean" },
+        "bannedAt": { "type": ["string", "null"], "format": "date-time" },
+        "bannedBy": { "type": ["string", "null"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "email", "primaryGroupId", "createdAt"]
@@ -111,6 +119,7 @@
         "name": { "type": "string" },
         "description": { "type": "string" },
         "color": { "type": "string" },
+        "chipStyle": { "type": "object" },
         "rarityId": { "type": ["string", "null"] },
         "categoryId": { "type": ["string", "null"] },
         "originId": { "type": ["string", "null"] },
@@ -143,6 +152,7 @@
         "label": { "type": "string" },
         "color": { "type": "string" },
         "order": { "type": "number" },
+        "theme": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "createdBy": { "type": "string" }
       },
@@ -225,6 +235,110 @@
         "updatedBy": { "type": "string" }
       },
       "required": ["slug", "title", "route", "order", "isActive", "threadStructure", "createdAt", "createdBy", "updatedAt", "updatedBy"]
+    },
+    "Thread": {
+      "title": "Thread",
+      "description": "Forum discussion thread",
+      "type": "object",
+      "properties": {
+        "forumId": { "type": "string" },
+        "categoryId": { "type": ["string", "null"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "authorId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isPinned": { "type": "boolean" },
+        "pinnedAt": { "type": ["string", "null"], "format": "date-time" },
+        "pinnedBy": { "type": ["string", "null"] },
+        "isLocked": { "type": "boolean" },
+        "lockedAt": { "type": ["string", "null"], "format": "date-time" },
+        "lockedBy": { "type": ["string", "null"] },
+        "isRemoved": { "type": "boolean" },
+        "removedAt": { "type": ["string", "null"], "format": "date-time" },
+        "removedBy": { "type": ["string", "null"] },
+        "movedAt": { "type": ["string", "null"], "format": "date-time" },
+        "movedBy": { "type": ["string", "null"] },
+        "commentCount": { "type": "number" },
+        "solutionCommentId": { "type": ["string", "null"] },
+        "reactionCounts": { "type": "object" },
+        "editReason": { "type": ["string", "null"] }
+      },
+      "required": ["forumId", "title", "body", "authorId", "createdAt", "updatedAt"]
+    },
+    "ThreadComment": {
+      "title": "ThreadComment",
+      "description": "Comment on a forum thread",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "isRemoved": { "type": "boolean" },
+        "removedAt": { "type": ["string", "null"], "format": "date-time" },
+        "removedBy": { "type": ["string", "null"] },
+        "parentCommentId": { "type": ["string", "null"] },
+        "quoteCommentId": { "type": ["string", "null"] },
+        "reactionCounts": { "type": "object" }
+      },
+      "required": ["threadId", "authorId", "body", "createdAt", "updatedAt"]
+    },
+    "ThreadRevision": {
+      "title": "ThreadRevision",
+      "description": "Append-only edit revision snapshot of a forum thread",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "categoryId": { "type": ["string", "null"] },
+        "reason": { "type": "string" },
+        "editedBy": { "type": "string" },
+        "editedByStaff": { "type": "boolean" },
+        "editedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "reason", "editedBy", "editedByStaff", "editedAt"]
+    },
+    "ForumReaction": {
+      "title": "ForumReaction",
+      "description": "User reaction to a thread or comment",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["thread", "comment"] },
+        "itemId": { "type": "string" },
+        "reaction": { "type": "string", "enum": ["like", "heart", "fire", "pickaxe", "idea"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "kind", "itemId", "reaction", "createdAt"]
+    },
+    "ForumReport": {
+      "title": "ForumReport",
+      "description": "Moderation report with target snapshot",
+      "type": "object",
+      "properties": {
+        "forumId": { "type": "string" },
+        "kind": { "type": "string", "enum": ["thread", "comment"] },
+        "itemId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "threadId": { "type": ["string", "null"] },
+        "reporterId": { "type": "string" },
+        "reason": { "type": "string" },
+        "targetSnapshot": {
+          "type": ["object", "null"],
+          "properties": {
+            "title": { "type": "string" },
+            "body": { "type": "string" },
+            "authorId": { "type": "string" }
+          }
+        },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": ["string", "null"] },
+        "reviewedAt": { "type": ["string", "null"], "format": "date-time" }
+      },
+      "required": ["forumId", "kind", "itemId", "targetId", "reporterId", "reason", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -271,6 +385,26 @@
     "/forums/{forumId}": {
       "schema": { "$ref": "Forum" },
       "description": "Configurable community forums with optional individual SVG icon reference"
+    },
+    "/threads/{threadId}": {
+      "schema": { "$ref": "Thread" },
+      "description": "Forum discussion threads"
+    },
+    "/threads/{threadId}/comments/{commentId}": {
+      "schema": { "$ref": "ThreadComment" },
+      "description": "Comments under a forum thread"
+    },
+    "/threads/{threadId}/revisions/{revisionId}": {
+      "schema": { "$ref": "ThreadRevision" },
+      "description": "Append-only revision history for a forum thread"
+    },
+    "/forumReactions/{userId_kind_itemId}": {
+      "schema": { "$ref": "ForumReaction" },
+      "description": "User reactions to forum threads and comments"
+    },
+    "/forumReports/{reportId}": {
+      "schema": { "$ref": "ForumReport" },
+      "description": "Moderation reports with preserved target snapshots"
     }
   }
 }

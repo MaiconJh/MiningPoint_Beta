@@ -1,164 +1,127 @@
 ---
 name: spec-implementation
 description: >
-  Use when the user asks to implement, apply, execute, or deliver a spec from
-  `docs/specs/entries/` in the MiningPoint_Beta repository — including phrasings
-  like "implementa a spec", "aplique a SPEC-NNNN", "vamos com a spec", "pode
-  aplicar", "vai", "começa". Also use when the user pastes a SPEC-NNNN body and
-  asks for the changes, or when a material behaviour change is requested without
-  an existing spec (this skill creates one first and pauses for approval). Do NOT
-  use to audit an already-implemented spec — that is `miningpoint-spec-verifier`
-  — nor to review the text of a spec still in `em-leitura`.
+  Planeja, implementa e fecha uma spec aprovada (`status: aprovado`) em
+  `docs/specs/entries/SPEC-NNNN-*.md` no repositório MiningPoint, respeitando
+  estritamente o contrato de escopo `files:`, executando verificações reais e
+  registrando evidências `T-NN` na seção `## Testes`. Ative quando o usuário
+  pedir para "implementar a spec", "aplicar a SPEC-NNNN", "executar a spec",
+  "começar a implementação da spec" ou "corrigir desvios apontados pela auditoria
+  da SPEC-NNNN". NÃO use para criar specs (`spec-definition`), revisar specs
+  (`spec-reviewer`), corrigir parecer de review (`spec-fixer`) ou auditar uma
+  entrega (`spec-verifier`).
 license: Proprietary
 metadata:
-  author: DeepSeek Web
-  version: "1.1.0"
-  project: MiningPoint_Beta
-  tags: spec, implementation, workflow, ai-studio
+  author: MiningPoint
+  version: "2.0.0"
+  phase: execution
+  tags: [spec, implementation, planning, execution, evidence]
 ---
 
-# Spec Implementation
+# Skill: spec-implementation
 
-## Overview
+## 0. Propósito e Limites
 
-A spec is the unit of work that ties a request to a commit. This skill takes a
-spec from `aprovado` to `implementado`, respecting the scope the spec declared
-and delegating the test report to `spec-test-report`.
+Esta skill conduz integralmente a **Fase 02 (Execução)** levando uma spec de `aprovado` até `implementado` em três subfases encadeadas:
 
-**Core principle:** the spec defines the work, the `files:` field defines the
-boundary, and the closing checklist defines done. Nothing here overrides the
-manual in `docs/specs/_meta/README.md` — if this file diverges from it, the
-manual wins.
+1. **Subfase A — Pré-voo e Planejamento:** validar pré-condições, ler todo o escopo e decompor tarefas em ordem de dependência.
+2. **Subfase B — Implementação e Verificações:** aplicar alterações estritamente dentro de `files:` e rodar validações reais (`npm run check`, `npm test`).
+3. **Subfase C — Fechamento e Evidências:** produzir o relatório `T-NN` segundo `../_shared/evidence-contract.md`, atualizar metadados e `docs/specs/INDEX.md`.
 
-## When to Use
+**Contratos compartilhados obrigatórios:**
+- `../_shared/project-intelligence.md` (fontes da verdade e leitura prévia de arquivos)
+- `../_shared/spec-lifecycle-rules.md` (estados, imutabilidade, gate humano e escopo)
+- `../_shared/evidence-contract.md` (formato `T-NN` e vocabulário de evidências)
 
-Trigger this skill when the intent is **produce or apply** a spec:
+**Esta skill NUNCA:**
+- Cria uma spec do zero (redirecione para `spec-definition`).
+- Executa sobre spec em `rascunho`, `em-leitura`, `negado` ou `obsoleto`.
+- Autoaprova uma spec ou edita o corpo congelado após `aprovado`.
+- Modifica arquivos fora de `files:` ou arquivos protegidos não autorizados na spec.
+- Promove resultados relatados (`passou`) a certificação de auditoria (`PASSOU`).
 
-- Explicit: "implementa a spec", "aplique a SPEC-NNNN", "execute a spec",
-  "atende a spec", "vamos com a spec", "pode aplicar", "vai", "começa".
-- Contextual: the user pasted a `SPEC-NNNN` body and asks for the changes, or
-  the conversation is already about a spec and the user says "avança".
-- Missing spec: a material behaviour change is requested with no spec — this
-  skill creates one from `_meta/_TEMPLATE.md` and **stops for approval**.
+---
 
-Do **not** trigger for: auditing an implemented spec (`miningpoint-spec-verifier`),
-reviewing an `em-leitura` spec (owner-driven), or trivial edits that do not
-change behaviour (typos, formatting, cosmetic tweaks).
-
-## Hard Gates
+## 1. Hard Gates
 
 <HARD-GATE>
-Do NOT write production code, edit files, or scaffold anything until ALL three
-conditions hold:
+Não escreva código, não edite arquivos e não crie módulos até confirmar **todas** as condições abaixo:
 
-1. The target spec exists at `docs/specs/entries/SPEC-NNNN-*.md`.
-2. Its frontmatter carries `status: aprovado`.
-3. Every file you intend to touch is listed in the spec's `files:` frontmatter.
+1. A spec-alvo existe em `docs/specs/entries/SPEC-NNNN-*.md`.
+2. O frontmatter está em `status: aprovado` *(única exceção: retrabalho de desvio de código explicitamente autorizado pelo usuário sobre spec `implementado` após auditoria da `spec-verifier`, mantendo os requisitos intactos)*.
+3. Todos os arquivos que serão criados ou editados estão listados em `files:` no frontmatter.
+4. `PROJECT_STANDARDS.md` e `AGENTS.md` foram lidos diretamente do repositório.
 
-If any condition fails, stop and report the blocker. Do not auto-approve a spec,
-do not widen the scope, do not start "just the easy part".
+Se qualquer condição falhar, **pare imediatamente** e informe o bloqueio.
 </HARD-GATE>
 
-<EXTREMELY-IMPORTANT>
-The spec body is frozen from `aprovado` onward. The only section you may write
-to is `## Testes`, and only by placing the block produced by the
-`spec-test-report` skill between its BEGIN/END markers. Never edit any other
-part of the body — a material change becomes a new revision row or a new spec
-that supersedes.
-</EXTREMELY-IMPORTANT>
+---
 
-## Workflow
+## 2. Tabela de Decisão por Estado
 
-### 1. Pre-flight
-
-Run these steps in order. Do not skip.
-
-1. **Locate the spec.** If the user gave a `SPEC-NNNN`, open
-   `docs/specs/entries/SPEC-NNNN-*.md`. If not, ask for the id. Never
-   reconstruct a spec from memory.
-2. **Read the frontmatter.** Extract `id`, `status`, `files`, `commit`,
-   `implemented_at`. Apply the state table below.
-3. **Read the scope.** Open every path in `files:`. Read before editing — no
-   exceptions.
-4. **Read the requirements.** Collect every `R-xx` with its acceptance
-   criterion. Note the progress counter (`Progresso: [n/total]`).
-
-### 2. State gate
-
-| `status` found | Action |
+| `status` encontrado | Ação obrigatória |
 |---|---|
-| `rascunho` / `em-leitura` | Stop. The flow requires approval first. Do not auto-approve. |
-| `aprovado` | Proceed to §3. |
-| `implementado` | Stop. The spec is closed. Point to `miningpoint-spec-verifier` if the intent was to audit. If more work is needed, propose a new spec that supersedes. |
-| `negado` / `obsoleto` | Stop. There is no work to do. |
+| Ausência de spec | **Pare.** Redirecione para `spec-definition`. |
+| `rascunho` / `em-leitura` | **Pare.** Exige revisão e aprovação humana (`SPEC Approval`) antes da execução. |
+| `aprovado` | Prossiga para a Subfase A. |
+| `implementado` | **Pare** por padrão (redirecione para `spec-verifier` para auditoria). Só reabra execução se o usuário autorizar explicitamente correção de desvios de código apontados em auditoria, sem alterar o corpo congelado da spec. |
+| `negado` / `obsoleto` | **Pare.** Encerre sem alterações. |
 
-If the spec is `aprovado` but the repo has changed materially since `updated:`,
-flag the divergence and ask before proceeding.
+---
 
-### 3. Implement
+## 3. Fluxo Operacional
 
-- **Stay inside `files:`.** If a required change falls outside that list, stop
-  and say so before touching anything.
-- **Tick as you go.** After each `R-xx` is delivered, mark its checkbox and
-  update the progress counter in the same edit cycle.
-- **Verify locally.** Run `npm run check` and `npm test` (see `AGENTS.md` →
-  Testing). If a test cannot be added, state why.
-- **Respect the protected list.** Nothing under "Do not touch" in `AGENTS.md`
-  is in scope unless the spec explicitly names it.
+### Subfase A — Pré-voo e Planejamento
 
-### 4. Close
+1. **Localizar e ler a spec integral:** extrair `id`, `title`, `status`, `files`, `updated`, todos os `R-xx` com seus critérios e `Progresso: [n/total]`.
+2. **Ler fontes da verdade e o escopo:** conforme `../_shared/project-intelligence.md`, ler `PROJECT_STANDARDS.md`, `AGENTS.md` e **todos os arquivos existentes listados em `files:`** antes de qualquer edição.
+3. **Verificar aderência ao estado atual do repositório:** se o código divergir materialmente das premissas da spec, **pare**, documente a divergência e pergunte antes de prosseguir.
+4. **Planejar sequência de execução:**
+   - Para specs simples (≤ 5 arquivos, mesma camada): ordenar mentalmente as edições por dependência (tipos → dados/lib → UI → testes) e seguir para a Subfase B.
+   - Para specs complexas (> 5 arquivos, múltiplas camadas ou migração de dados): estruturar um plano explícito antes de editar (`Ordem → Tarefa → R-xx → Arquivo(s) em files: → Verificação prevista`).
 
-The close only runs when every `R-xx` is ticked. Order is fixed.
+### Subfase B — Execução Escopada e Verificações
 
-1. **Produce the test report.** Load and follow
-   `.agents/skills/spec-test-report/SKILL.md`. It is the single source of truth
-   for the format. Place its output in the spec's `## Testes` section, between
-   `<!-- BEGIN AI STUDIO REPORT -->` and `<!-- END AI STUDIO REPORT -->`.
-2. **Update the frontmatter.** Set `status: implementado`, `implemented_at`,
-   `updated`, and `commit` (or leave `commit: null` and record the pendency).
-3. **Update `docs/specs/INDEX.md`.** The spec line and the aggregate counters.
+1. **Permanecer estritamente em `files:`:** se surgir necessidade de tocar arquivo fora da lista ou arquivo protegido, **pare** e reporte ao usuário antes de editar.
+2. **Aplicar alterações com disciplina de domínio:** respeitar `PROJECT_STANDARDS.md` (idioma PT-BR na UI e inglês no código, tokens CSS `var(--token)`, dados reais sem conteúdo fictício, regras de segurança e reuso de componentes).
+3. **Atualizar progresso na spec:** marcar `[x]` nos `R-xx` efetivamente entregues e atualizar `Progresso: [n/total]`. Nunca alterar o texto dos requisitos nem outras seções congeladas.
+4. **Executar verificações previstas:**
+   - Rodar `npm run check` (lint + typecheck) e `npm test` (Vitest), além de testes direcionados quando aplicável.
+   - Se o ambiente não permitir executar um comando, registrar a limitação real — nunca simular saída.
 
-If any of 1–3 cannot be completed, do **not** set `status: implementado`. Leave
-the spec at `aprovado`, explain the blocker, and say what is missing.
+### Subfase C — Fechamento e Evidências
 
-## Common Rationalizations
+Execute o fechamento **somente** quando todos os `R-xx` estiverem entregues. Ordem fixa:
 
-| Excuse | Reality |
+1. **Produzir o bloco de evidências `T-NN`:** seguir integralmente `../_shared/evidence-contract.md` (um `T-NN` por `R-xx`, usando apenas resultados realmente observados nesta sessão).
+2. **Gravar o bloco na spec:** inserir o bloco `## Testes da Spec — <SPEC-NNNN> — <título>` dentro de `## Testes`, estritamente entre `<!-- BEGIN AI STUDIO REPORT -->` e `<!-- END AI STUDIO REPORT -->`.
+3. **Atualizar frontmatter da spec:** preencher `status: implementado`, `implemented_at`, `updated` e `commit` (quando houver SHA confirmado; caso contrário manter `commit: null` e registrar a pendência).
+4. **Atualizar `docs/specs/INDEX.md`:** atualizar a linha da spec e os contadores no topo.
+5. **Encerrar seguindo `AGENTS.md`:** abrir com a linha de pre-flight e finalizar com as quatro seções obrigatórias (`Spec solicitada`, `Arquivos alterados`, `Testes usados para validação`, `Sugestões`), recomendando a execução independente da **`spec-verifier`**.
+
+Se algum passo de 1–4 não puder ser concluído, **não** altere o status para `implementado`; mantenha `aprovado` e reporte exatamente o que faltou.
+
+---
+
+## 4. Racionalizações Proibidas
+
+| Desculpa | Realidade |
 |---|---|
-| "The spec is basically approved, I'll start." | `em-leitura` is not `aprovado`. Ask the owner. |
-| "This extra file is small, it won't matter." | `files:` is the scope contract. Ask before widening it. |
-| "I'll write the test report at the end in one go." | It goes in the spec file. Skipping it leaves the audit blind. |
-| "The commit SHA isn't ready, I'll skip it." | Leave `commit: null`, record the pendency. Do not mark `implementado`. |
-| "I'll tidy the neighbouring code while I'm here." | Out of scope. Keep diffs reviewable. |
-| "The report block has a typo, I'll fix it inline." | It is append-only. Regenerate via `spec-test-report`. |
+| "A spec já está em leitura, vou adiantar o código." | `em-leitura` não é `aprovado`. Pare e aguarde o gate humano. |
+| "Vou ajustar rapidinho um arquivo vizinho fora de `files:`." | `files:` é o contrato de escopo. Peça autorização antes. |
+| "Não há teste automatizado para R-04, vou omitir do relatório." | Emita `T-NN` com `Executado: não` e `Resultado: não-especificado`. |
+| "O teste passou antes da última edição, vou reaproveitar." | Evidência válida exige execução **após** a última alteração de código. |
+| "Vou corrigir um texto confuso no requisito R-02." | Corpo congelado após `aprovado`. Reporte a divergência ao humano. |
 
-## Red Flags — Stop and Ask
+---
 
-- You are about to write code while `status: rascunho` or `em-leitura`.
-- You are about to edit a file that is not in `files:`.
-- You are about to mark `status: implementado` with an empty `## Testes`.
-- You are about to edit the body of a spec (outside `## Testes`) after `aprovado`.
-- You are about to edit the report block already pasted.
-- You are about to invent a SHA, a date, an author, or a test output.
+## 5. Checklist de Encerramento
 
-## Closing Checklist
-
-- [ ] Spec read; `status: aprovado` confirmed before starting.
-- [ ] Every file touched is listed in `files:`.
-- [ ] All `R-xx` ticked; progress counter updated.
-- [ ] `npm run check` passed (or the blocker is recorded).
-- [ ] `npm test` passed (or the blocker is recorded).
-- [ ] Report produced via `spec-test-report` and placed in `## Testes`.
-- [ ] Frontmatter: `status`, `implemented_at`, `updated`, `commit` (or pendency).
-- [ ] `docs/specs/INDEX.md` updated.
-- [ ] Report block untouched after paste.
-- [ ] Response follows the four-block protocol in `AGENTS.md` and confirms the
-      closure items above.
-
-## References
-
-- `docs/specs/_meta/README.md` — authoritative manual for the spec flow.
-- `docs/specs/_meta/_TEMPLATE.md` — template for new specs.
-- `.agents/skills/spec-test-report/SKILL.md` — produces the `T-NN` report.
-- `.agents/skills/miningpoint-spec-verifier/SKILL.md` — audits closed specs.
-- `AGENTS.md` — commands, runtime rules, scope discipline, response protocol.
+- [ ] `PROJECT_STANDARDS.md`, `AGENTS.md` e todos os arquivos de `files:` lidos antes de editar.
+- [ ] `status: aprovado` confirmado antes de qualquer alteração de código.
+- [ ] Nenhuma edição fora de `files:` e nenhum arquivo protegido violado.
+- [ ] Todos os `R-xx` entregues, marcados `[x]` e contador `Progresso` atualizado.
+- [ ] `npm run check` e `npm test` executados (ou bloqueio real registrado).
+- [ ] Bloco `T-NN` completo (100% dos `R-xx` cobertos) gravado entre os marcadores de `## Testes`.
+- [ ] Frontmatter (`status`, `implemented_at`, `updated`, `commit`) e `docs/specs/INDEX.md` atualizados.
+- [ ] Resposta final inclui pre-flight e as 4 seções obrigatórias de `AGENTS.md`.
