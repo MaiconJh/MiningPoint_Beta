@@ -1,7 +1,7 @@
 ---
 id: SPEC-0007
 title: Proteção da identidade pessoal e separação de dados públicos e privados
-status: rascunho
+status: em-leitura
 created: 2026-12-02
 updated: 2026-12-02
 author: MaiconJh
@@ -99,9 +99,15 @@ Conforme `AGENTS.md` §Scope e `PROJECT_STANDARDS.md` §Scope, alterações que 
 6. **Painel administrativo e manutenção/migração (7 arquivos):** `src/hooks/useAdminUserDraft.ts`, `src/components/admin/UserSearch.tsx`, `src/pages/admin/AdminUsers.tsx`, `src/pages/admin/AdminUserDetail.tsx`, `src/pages/admin/AdminBadgeDetail.tsx`, `src/pages/admin/AdminTitleDetail.tsx`, `src/pages/admin/AdminConfig.tsx` — leitura, busca e edição administrativa de `displayName` e `email` exclusivamente via `privateUsers/{uid}` para admins com `manageUsers` (e operação por `@handle` para admins com apenas `manageBadges`), gestão de `handleChangeCount`, preservação da edição/remoção administrativa de `@handle` sem consumir o limite pessoal e interface de disparo/relatório da migração em massa em `/admin/configuracao` (`AdminConfig.tsx`).
 7. **Suíte de testes automatizados — existentes e novos (14 arquivos):** `src/components/account/__tests__/ProfileEditPanel.test.tsx`, `src/components/members/__tests__/MemberCard.test.tsx`, `src/components/members/__tests__/MemberList.test.tsx`, `src/components/profile/__tests__/ProfileHeader.test.tsx`, `src/components/profile/__tests__/ProfileSidebar.test.tsx`, `src/hooks/__tests__/useMembers.test.ts`, `src/hooks/__tests__/useProfileDraft.test.ts`, `src/lib/__tests__/backfillPrimaryGroupId.test.ts`, `src/lib/__tests__/forumPermissions.test.ts`, `src/lib/__tests__/privateProfile.test.ts`, `src/lib/__tests__/handlePolicy.test.ts`, `src/lib/__tests__/firestoreRules.test.ts`, `src/context/__tests__/AuthContext.test.tsx`, `src/pages/__tests__/ProfileSetup.test.tsx` — atualização dos 9 testes existentes ao novo contrato tipado e adição de 5 suítes cobrindo dados privados, migração, política concorrente de `@handle`, validação estática de `firestore.rules`, provisionamento em `AuthContext` e fluxo de `ProfileSetup`.
 
+**Ordem recomendada de implementação e revisão (mitigação do escopo unificado — `B-01`):** para reduzir risco de regressão nos 49 arquivos mantendo a consistência entre banco, cliente e UI sem janela de incompatibilidade, a execução e revisão devem seguir a sequência de camadas 1–2 (regras, schema, tipos e helpers) → camada 3 (auth e guarda de rotas) → camadas 4–5 (interfaces públicas e configurações da conta) → camada 6 (painel administrativo e migração em `/admin/configuracao`) → camada 7 (suíte de testes).
+
 ### Ressalvas explícitas de plataforma e convenções
 
 1. **Arquivos de plataforma (`firestore.rules`, `firebase-blueprint.json`, `PROJECT_STANDARDS.md`):** o `AGENTS.md` §Non-negotiable mantém esses arquivos intocados por padrão. Esta spec declara uma **exceção documentada** indispensável porque a proteção real contra exposição de `displayName` e `email`, a reserva atômica de `@handle` e a imposição do limite `handleChangeCount` dependem diretamente de regras no Firestore, acompanhadas da atualização documental do schema. `package.json` permanece estritamente intocado.
+2. **Decisões de fallback confirmadas pelo autor (`B-01`, `E-01`):**
+   - **Mapeamento legado de `hasRedefinedHandle` (`R-10`, `E-01`):** confirmado `hasRedefinedHandle === true` → `handleChangeCount: 1` (aderente à semântica de contagem de trocas realizadas em `R-06`, concedendo 1 troca restante na política de 2; alternativa `handleChangeCount: 2` descartada).
+   - **Granularidade de entrega (`B-01`):** confirmada a entrega unificada em 49 arquivos nesta spec seguindo a ordem recomendada de implementação e revisão por camadas (alternativa de fatiamento em duas specs sequenciais descartada).
+   - **Arquivos preservados fora de `files:` (`E-01`):** confirmada a manutenção de `src/components/RequireAuth.tsx`, `src/pages/Login.tsx`, `src/lib/forumPermissions.ts` e `package.json` intocados, com a verificação de runtime de `firestore.rules` coberta pelo checklist manual do rollout em 3 etapas (`R-02` e `R-11`).
 
 ## Objetivo
 
@@ -126,6 +132,10 @@ Progresso: `[0/11]`
       - `users/{uid}` preserva as regras de visibilidade, banimento (`!isBannedUser`) e proteção contra escalação de privilégios; bloqueia a criação, introdução ou alteração de `email` e `displayName`; e impõe a regra de `handleChangeCount` nas gravações do proprietário (definição inicial mantém `0`, cada alteração pessoal incrementa exatamente em `+1` até o máximo de `2`, terceira alteração e decremento/reset pelo proprietário são rejeitados).
       - Regras de escrita em coleções dependentes de identidade pública no fórum (`threads`, `comments`, `forumReactions`, `forumReports`) exigem que o autor autenticado possua `handle` válido não nulo em `users/{uid}` (além de `!isBannedUser`).
       - **Sequenciamento seguro de rollout em 3 etapas:** (1) regras de transição permitem a limpeza/remoção de campos legados `email`/`displayName` em `users/{uid}` enquanto bloqueiam sua criação, introdução ou edição, evitando `permission-denied` em atualizações de contas ainda não migradas; (2) execução e validação do relatório da migração em massa (`R-10`); (3) endurecimento final em `firestore.rules` exigindo `!('email' in request.resource.data) && !('displayName' in request.resource.data)` em toda criação e atualização de `users/{uid}`.
+      - **Checklist de validação manual em ambiente Firebase real entre as etapas do rollout (obrigatório diante da ausência de emulador em `package.json`):**
+        - *Portão Etapa 1 → Etapa 2 (regras de transição publicadas):* confirmar em tempo de execução que (a) leitura de `privateUsers/{uid}` é permitida apenas ao proprietário e a admins com `manageUsers` (negada a anônimos, terceiros e admins com apenas `manageBadges`); (b) atualizações de contas legadas conseguem limpar `email`/`displayName` de `users/{uid}` sem `permission-denied`, enquanto tentativas de criar, reintroduzir ou editar esses campos são rejeitadas; e (c) reservas em `userHandles/{handle}` e limites de `handleChangeCount` (0→1→2, bloqueio da 3ª troca e de reset) são efetivamente aplicados pelo Firestore.
+        - *Portão Etapa 2 → Etapa 3 (após execução de `R-10`):* auditar o relatório final da migração em `/admin/configuracao` confirmando que nenhum documento em `users` mantém `displayName`, `email` ou `hasRedefinedHandle`, que não restam conflitos pendentes sem resolução em `privateUsers` ou colisões em `userHandles`, e que perfis públicos e o painel admin carregam sem erros.
+        - *Validação pós-Etapa 3 (endurecimento final publicado):* confirmar em tempo de execução que toda criação ou atualização em `users/{uid}` contendo `email` ou `displayName` é negada, que escritas no fórum sem `handle` válido ou por usuário com `isBanned == true` são negadas, e que login, onboarding em `/configurar-perfil` e edição de perfil operam normalmente.
       - A autorização administrativa permanece baseada em mecanismos confiáveis (`request.auth.token.email`, `effectivePermissions`, `isStaff`), sem utilizar `privateUsers` nem valores livres do cliente como fonte de privilégio.
       - `firebase-blueprint.json` e `PROJECT_STANDARDS.md` documentam `users/{uid}`, `privateUsers/{uid}`, `userHandles/{handle}` e o campo `handleChangeCount`.
 
@@ -218,6 +228,7 @@ Progresso: `[0/11]`
         - `src/lib/__tests__/handlePolicy.test.ts`: validação de formato/reservados, reserva e troca transacional concorrente via `userHandles/{handle}`, 2 alterações pessoais, rejeição da 3ª, falha sem consumo de cota, `adminSetHandle(uid, handle)` e `adminSetHandle(uid, null)` sem incremento de cota.
         - `src/pages/__tests__/ProfileSetup.test.tsx`: definição obrigatória de `@handle`, botão de logout, não retenção de usuário banido e matriz de bloqueio/redirecionamento de rotas diretas em `App.tsx`.
         - Testes existentes atualizados: compatibilidade das interfaces públicas (`ProfileHeader`, `ProfileSidebar`, `MemberCard`, `MemberList`, `useMembers`), conta (`ProfileEditPanel`, `useProfileDraft`) e utilitários (`backfillPrimaryGroupId`, `forumPermissions`).
+      - Validação manual complementar de runtime das regras no ambiente Firebase real segue obrigatoriamente os três portões do checklist definido em `R-02` durante o rollout em 3 etapas, compensando a manutenção de `package.json` sem emulador do Firestore.
       - `npm run check` e `npm test` passam integralmente sem erros de TypeScript, sem infrações das regras `design-tokens/*` e sem regressões nos testes existentes.
 
 ## Restrições
@@ -261,3 +272,5 @@ Progresso: `[0/11]`
 |---|---|---|
 | 2026-12-02 | MaiconJh | Criação da spec |
 | 2026-12-02 | miningpoint-spec-fixer | Correções aplicadas com base no parecer `docs/specs/reviews/SPEC-0007-review.md` (renomeação para `privateUsers`, coleção `userHandles`, separação `manageUsers`/`manageBadges`, fechamento de `files:` para 49 arquivos, desbloqueio de usuário banido, matriz de rotas, plano de rollout em 3 etapas, mapeamento de migração e consolidação de casos de borda); status mantido em `rascunho` aguardando confirmação |
+| 2026-12-02 | miningpoint-spec-fixer | 2ª passagem sobre `docs/specs/reviews/SPEC-0007-review.md` (`COM RESSALVAS`): adicionado checklist manual de validação em runtime entre as Etapas 1, 2 e 3 do rollout em `R-02`/`R-11` (`E-01`), registrada ordem de execução por camadas (`B-01`) e consolidadas as decisões de fallback pendentes de confirmação do autor (`B-01`, `E-01`); status mantido em `rascunho` |
+| 2026-12-02 | miningpoint-spec-fixer | Decisões de fallback confirmadas pelo autor (`hasRedefinedHandle === true → handleChangeCount: 1`, entrega unificada em 49 arquivos por camadas e preservação de `RequireAuth.tsx`, `Login.tsx`, `forumPermissions.ts` e `package.json` fora de `files:`); status transitado de `rascunho` para `em-leitura` |
